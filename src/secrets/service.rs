@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use aes::Aes128;
-use cbc::cipher::{BlockModeDecrypt, KeyIvInit, block_padding::Pkcs7};
+use cbc::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
 use futures_util::StreamExt;
 use num_bigint::BigUint;
 use ring::rand::{SecureRandom, SystemRandom};
@@ -183,6 +183,11 @@ async fn unlock(conn: &Connection, items: &[OwnedObjectPath]) -> Result<(), Erro
         .await?;
     let (_unlocked, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) =
         reply.body().deserialize()?;
+    run_prompt(conn, &prompt).await
+}
+
+/// Shows a Secret Service prompt (`/` means none) and waits for the user's answer.
+async fn run_prompt(conn: &Connection, prompt: &OwnedObjectPath) -> Result<(), Error> {
     if prompt.as_str() == "/" {
         return Ok(());
     }
@@ -207,6 +212,160 @@ async fn unlock(conn: &Connection, items: &[OwnedObjectPath]) -> Result<(), Erro
         Ok(())
     }
 }
+
+/// An item matching the attributes: its user name, or `None` if there is no such item.
+pub struct Existing {
+    pub path: OwnedObjectPath,
+    pub username: Option<String>,
+}
+
+/// The one item matching the attributes, if any (unlocking it if needed).
+pub async fn find(
+    conn: &Connection,
+    name: &str,
+    attributes: &BTreeMap<String, String>,
+) -> Result<Option<Existing>, Error> {
+    let reply = conn
+        .call_method(
+            Some(DEST),
+            SERVICE_PATH,
+            Some(SERVICE),
+            "SearchItems",
+            &(attributes,),
+        )
+        .await?;
+    let (mut items, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) =
+        reply.body().deserialize()?;
+    if !locked.is_empty() {
+        unlock(conn, &locked).await?;
+    }
+    items.extend(locked);
+    if items.len() > 1 {
+        return Err(Error::Ambiguous {
+            name: name.to_owned(),
+            count: items.len(),
+        });
+    }
+    let Some(path) = items.pop() else {
+        return Ok(None);
+    };
+    let attributes: BTreeMap<String, String> = property(conn, &path, ITEM, "Attributes")
+        .await?
+        .try_into()?;
+    Ok(Some(Existing {
+        username: attributes.get("UserName").cloned(),
+        path,
+    }))
+}
+
+/// Writes a secret: into the existing item, keeping its other attributes (and, in
+/// KeePassXC, the entry's history), or into a new item of the default collection.
+pub async fn store(
+    conn: &Connection,
+    existing: Option<&Existing>,
+    label: &str,
+    attributes: &BTreeMap<String, String>,
+    username: Option<&str>,
+    value: &[u8],
+) -> Result<(), Error> {
+    let session = Session::open(conn).await?;
+    let result = store_inner(conn, &session, existing, label, attributes, username, value).await;
+    session.close(conn).await;
+    result
+}
+
+async fn store_inner(
+    conn: &Connection,
+    session: &Session,
+    existing: Option<&Existing>,
+    label: &str,
+    attributes: &BTreeMap<String, String>,
+    username: Option<&str>,
+    value: &[u8],
+) -> Result<(), Error> {
+    let secret = session.encrypt(value)?;
+    if let Some(item) = existing {
+        conn.call_method(
+            Some(DEST),
+            item.path.as_str(),
+            Some(ITEM),
+            "SetSecret",
+            &(&secret,),
+        )
+        .await?;
+        if let Some(user) = username {
+            let mut attrs: BTreeMap<String, String> =
+                property(conn, &item.path, ITEM, "Attributes")
+                    .await?
+                    .try_into()?;
+            attrs.insert("UserName".into(), user.to_owned());
+            conn.call_method(
+                Some(DEST),
+                item.path.as_str(),
+                Some(PROPERTIES),
+                "Set",
+                &(ITEM, "Attributes", Variant::from(attrs)),
+            )
+            .await?;
+        }
+        return Ok(());
+    }
+
+    let collection = default_collection(conn).await?;
+    if is_locked(conn, collection.as_str()).await {
+        unlock(conn, std::slice::from_ref(&collection)).await?;
+    }
+    let mut attrs = attributes.clone();
+    if let Some(user) = username {
+        attrs.insert("UserName".into(), user.to_owned());
+    }
+    let mut properties: HashMap<&str, Variant<'_>> = HashMap::new();
+    properties.insert("org.freedesktop.Secret.Item.Label", Variant::from(label));
+    properties.insert(
+        "org.freedesktop.Secret.Item.Attributes",
+        Variant::from(attrs),
+    );
+    let reply = conn
+        .call_method(
+            Some(DEST),
+            collection.as_str(),
+            Some(COLLECTION),
+            "CreateItem",
+            &(properties, &secret, false),
+        )
+        .await?;
+    let (_item, prompt): (OwnedObjectPath, OwnedObjectPath) = reply.body().deserialize()?;
+    run_prompt(conn, &prompt).await
+}
+
+/// The `default` alias, or the only collection there is.
+async fn default_collection(conn: &Connection) -> Result<OwnedObjectPath, Error> {
+    let reply = conn
+        .call_method(
+            Some(DEST),
+            SERVICE_PATH,
+            Some(SERVICE),
+            "ReadAlias",
+            &("default",),
+        )
+        .await?;
+    let alias: OwnedObjectPath = reply.body().deserialize()?;
+    if alias.as_str() != "/" {
+        return Ok(alias);
+    }
+    let collections: Vec<OwnedObjectPath> = property(conn, SERVICE_PATH, SERVICE, "Collections")
+        .await?
+        .try_into()?;
+    match <[OwnedObjectPath; 1]>::try_from(collections) {
+        Ok([only]) => Ok(only),
+        Err(_) => Err(Error::Crypto(
+            "no default secret service collection (open one KeePassXC database, or set its alias)",
+        )),
+    }
+}
+
+/// The Secret Service `Secret` struct: session, IV, ciphertext and content type.
+type WireSecret = (OwnedObjectPath, Vec<u8>, Vec<u8>, &'static str);
 
 struct Session {
     path: OwnedObjectPath,
@@ -242,6 +401,23 @@ impl Session {
 
     fn decrypt(&self, iv: &[u8], ciphertext: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
         decrypt(&self.key, iv, ciphertext)
+    }
+
+    /// A `Secret` struct (`(oayays)`) for this session.
+    fn encrypt(&self, value: &[u8]) -> Result<WireSecret, Error> {
+        let mut iv = [0u8; 16];
+        SystemRandom::new()
+            .fill(&mut iv)
+            .map_err(|_| Error::Crypto("no randomness"))?;
+        let ciphertext = cbc::Encryptor::<Aes128>::new_from_slices(self.key.as_ref(), &iv)
+            .map_err(|_| Error::Crypto("bad IV"))?
+            .encrypt_padded_vec::<Pkcs7>(value);
+        Ok((
+            self.path.clone(),
+            iv.to_vec(),
+            ciphertext,
+            "text/plain; charset=utf8",
+        ))
     }
 
     async fn close(&self, conn: &Connection) {
@@ -289,7 +465,6 @@ fn decrypt(key: &[u8; 16], iv: &[u8], ciphertext: &[u8]) -> Result<Zeroizing<Vec
 
 #[cfg(test)]
 mod tests {
-    use cbc::cipher::BlockModeEncrypt;
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -320,6 +495,21 @@ mod tests {
             .encrypt_padded_vec::<Pkcs7>(b"hunter2");
         assert_eq!(
             decrypt(&client, &iv, &ciphertext).unwrap().as_slice(),
+            b"hunter2"
+        );
+    }
+
+    #[test]
+    fn encrypted_secrets_decrypt() {
+        let session = Session {
+            path: OwnedObjectPath::try_from("/org/freedesktop/secrets/session/1").unwrap(),
+            key: Zeroizing::new([5u8; 16]),
+        };
+        let (path, iv, ciphertext, content_type) = session.encrypt(b"hunter2").unwrap();
+        assert_eq!(path.as_str(), "/org/freedesktop/secrets/session/1");
+        assert_eq!(content_type, "text/plain; charset=utf8");
+        assert_eq!(
+            session.decrypt(&iv, &ciphertext).unwrap().as_slice(),
             b"hunter2"
         );
     }

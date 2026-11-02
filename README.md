@@ -65,7 +65,19 @@ credgate reads secrets from the Secret Service, the D-Bus API that KeePassXC imp
    the Secret Service, so gnome-keyring's secrets component must not run.
 2. **A group for credgate:** create one, say `credgate`. In *Database > Database Settings >
    Secret Service Integration*, expose only that group, so nothing else is visible over D-Bus.
-3. **One entry per secret** in that group, each with a unique title:
+3. **One entry per secret.** The easiest way is to write the config first (step 4) and let
+   credgate ask for them, in your own terminal:
+
+   ```sh
+   credgate set-secrets              # every entry of /etc/credgate/config.toml
+   credgate set-secrets db-prod      # or only some
+   ```
+
+   It creates entries with the configured attributes in the default collection (move them
+   into the exposed group afterwards if KeePassXC puts them elsewhere), or replaces the
+   secret of existing ones, keeping their history. It asks for a user name only where the
+   config doesn't set one, and makes the running daemon read the new values. Or create the
+   entries by hand, each with a unique title:
 
    | Title | User name | Password |
    |---|---|---|

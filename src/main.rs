@@ -10,6 +10,7 @@ mod mcp;
 mod peer;
 mod secrets;
 mod server;
+mod setup;
 mod tls;
 
 use std::{
@@ -28,6 +29,9 @@ credentials from the Secret Service that the agents never see.
 Usage:
   credgate [serve] [--config PATH]   run the daemon (as the credgate.service user unit)
   credgate check-config [--config PATH]
+  credgate set-secrets [NAME...] [--config PATH]
+                                     ask for the secrets of the config's entries (or the
+                                     named ones) and save them to the Secret Service
   credgate lock                      forget the secrets in memory now
   credgate --version
 
@@ -66,8 +70,12 @@ fn main() -> ExitCode {
         Ok(path) => path.unwrap_or_else(|| config::DEFAULT_PATH.into()),
         Err(e) => return fail(&e),
     };
-    let rest = args.finish();
-    if !rest.is_empty() {
+    let rest: Vec<String> = args
+        .finish()
+        .into_iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    if !rest.is_empty() && command != "set-secrets" {
         return fail(&format!("unexpected arguments: {rest:?}"));
     }
 
@@ -82,6 +90,7 @@ fn main() -> ExitCode {
         "serve" => runtime.block_on(serve(config, hardened)),
         "check-config" => check_config(&config),
         "lock" => lock(),
+        "set-secrets" => runtime.block_on(set_secrets(&config, &rest)),
         other => Err(format!("unknown command {other}\n\n{HELP}")),
     };
     match result {
@@ -173,8 +182,13 @@ fn check_config(path: &std::path::Path) -> Result<(), String> {
     }
 }
 
+async fn set_secrets(path: &std::path::Path, names: &[String]) -> Result<(), String> {
+    let config = config::load(path, false).map_err(|e| e.to_string())?;
+    setup::set_secrets(&config, names).await
+}
+
 /// `POST /admin/lock` over the unix socket.
-fn lock() -> Result<(), String> {
+pub(crate) fn lock() -> Result<(), String> {
     let path = server::socket_path();
     let mut stream = std::os::unix::net::UnixStream::connect(&path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
