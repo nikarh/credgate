@@ -11,15 +11,19 @@ see them.
 - **MCP server** (streamable HTTP): one `http_<name>` tool per upstream, and
   `db_<name>_query` and `db_<name>_explain` per database. Read-only tools say so
   (`readOnlyHint`), so client permissions can allow those and ask for the rest.
-- **Databases** (Postgres): any number of them. Each query gets its own connection with
-  `default_transaction_read_only`, runs in `BEGIN READ ONLY` with a statement timeout, lock
-  timeout, `work_mem` and no parallel workers, takes exactly one statement, and is rolled
-  back. Rows and bytes are capped, and `max_connections` caps the queries running at once
-  per database. The rest wait.
+- **Databases** (Postgres): any number of them. Connections have
+  `default_transaction_read_only`, and each query runs in `BEGIN READ ONLY` with a statement
+  timeout, lock timeout, `work_mem` and no parallel workers, takes exactly one statement, and
+  is rolled back, then `DISCARD ALL` drops whatever it left in the session. Connections stay
+  open for `keep_idle` (10 minutes), so a query on an open one is a single round trip. Rows
+  and bytes are capped, and `max_connections` caps the queries running at once per
+  database. The rest wait up to `queue_timeout`, then the agent is told the database is busy.
 - **Secrets on demand**: read from the Secret Service on the first request, all at once (one
   KeePassXC dialog), and forgotten 30 minutes after the last use, when the KeePassXC database
-  locks, or on `credgate lock`. After a denied dialog, requests fail for 30 seconds without
-  asking again.
+  locks, or on `credgate lock`. While KeePassXC waits for you (a locked database, an
+  unanswered dialog), a desktop notification says so, and requests fail after 45 seconds
+  telling the agent to ask you to unlock, while credgate keeps waiting (up to 5 minutes).
+  After a denied dialog, requests fail for 30 seconds without asking again.
 - **Confirmation**: rules with `action = "confirm"` wait for Allow on a desktop notification.
 - **Audit log**: every request, decision and secret load as JSON lines, in
   `~/.local/state/credgate/audit.jsonl` and the journal (`journalctl --user -u credgate`).
@@ -163,7 +167,7 @@ processes running as you (an agent with a shell) can do:
 | They try to | What stops them |
 |---|---|
 | read the secrets from KeePassXC | KeePassXC asks on every access |
-| read credgate's memory (ptrace, `/proc/pid/mem`, core dumps) | credgate is non-dumpable, refuses to run traced, and its unit disables swap and core dumps |
+| read credgate's memory (ptrace, `/proc/pid/mem`, core dumps) | credgate is non-dumpable, refuses to run traced, and its unit disables swap and core dumps. It is dumpable for one D-Bus round trip when it connects to KeePassXC, so KeePassXC can show `/usr/bin/credgate` as the program asking, and only when Yama restricts ptrace (`kernel.yama.ptrace_scope` 1 or more, the Arch default); being traced afterwards stops it |
 | run a changed binary, or inject code with `LD_PRELOAD` | `/usr/bin/credgate` is root owned and static, so there is no dynamic loader to inject into |
 | start it from a changed unit (`systemctl --user edit`, `set-property`, a unit in `~/.config`) | it refuses to run unless it is the packaged `/usr/lib/systemd/user/credgate.service` without drop-ins, checked with systemd |
 | point it at their own host with a config of their own | the config (and CA files) must be root owned, not writable by anyone else |
