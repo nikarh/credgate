@@ -1,3 +1,25 @@
-# Tools for packaging (Rust itself comes from rust-toolchain.toml).
+# Tools and tasks for building the package (Rust itself comes from rust-toolchain.toml).
 [tools]
 nfpm = "2.48.0"
+
+[tasks.build]
+description = "Build the static (musl) release binary"
+# ring compiles C and assembly for the target: musl-gcc (the musl package) if there is one,
+# otherwise the system gcc, which works for ring.
+run = '''
+export CC_x86_64_unknown_linux_musl="${CC_x86_64_unknown_linux_musl:-$(command -v musl-gcc || command -v gcc)}"
+cargo build --locked --release --target x86_64-unknown-linux-musl
+'''
+
+[tasks.package]
+description = "Build the Arch Linux package into out/"
+depends = ["build"]
+run = "scripts/package.sh target/x86_64-unknown-linux-musl/release/credgate out"
+
+[tasks.install]
+description = "Build the Arch Linux package and install it with pacman"
+depends = ["package"]
+run = '''
+sudo pacman -U out/credgate-x86_64.pkg.tar.zst
+echo "Restart it to run the new version: systemctl --user daemon-reload && systemctl --user restart credgate"
+'''
