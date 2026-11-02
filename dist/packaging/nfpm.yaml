@@ -39,8 +39,10 @@ contents:
     type: dir
     file_info:
       mode: 0755
-  - src: dist/config.example.toml
-    dst: /usr/share/doc/credgate/config.example.toml
+  - src: dist/examples/readonly.toml
+    dst: /usr/share/doc/credgate/examples/readonly.toml
+  - src: dist/examples/dev.toml
+    dst: /usr/share/doc/credgate/examples/dev.toml
   - src: README.md
     dst: /usr/share/doc/credgate/README.md
   - src: LICENSE-MIT

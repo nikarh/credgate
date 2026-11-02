@@ -1,3 +1,4 @@
-# credgate config. See /usr/share/doc/credgate/config.example.toml for every option.
+# credgate config. Examples with every option:
+# /usr/share/doc/credgate/examples/readonly.toml and dev.toml.
 # This file decides where secrets go, so it has to stay owned by root and writable by
 # nobody else. Restart after changes: systemctl --user restart credgate

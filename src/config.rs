@@ -83,7 +83,7 @@ impl Default for Secrets {
 #[serde(deny_unknown_fields)]
 pub struct SecretEntry {
     /// Secret Service attributes that select exactly one item. KeePassXC exposes `Title`,
-    /// `UserName`, `URL`, `Path` (group path and title) and `Uuid`.
+    /// `UserName`, `URL` and `Uuid`.
     pub attributes: BTreeMap<String, String>,
     /// A value used instead of the Secret Service, for local development only.
     #[cfg(feature = "insecure-dev")]
@@ -541,11 +541,23 @@ mod tests {
 
     use super::*;
 
-    const EXAMPLE: &str = include_str!("../dist/config.example.toml");
+    const READONLY: &str = include_str!("../dist/examples/readonly.toml");
+    const DEV: &str = include_str!("../dist/examples/dev.toml");
+
+    fn action(config: &Config, upstream: &str, method: &str, path: &str) -> Option<Action> {
+        let up = &config.http[upstream];
+        if up.read_only && method != "GET" && method != "HEAD" {
+            return Some(Action::Deny);
+        }
+        up.rules
+            .iter()
+            .find(|r| r.matches(method, path, ""))
+            .map(|r| r.action)
+    }
 
     #[test]
-    fn example_config_parses() {
-        let config = parse(EXAMPLE).unwrap();
+    fn readonly_example_writes_nothing() {
+        let config = parse(READONLY).unwrap();
         assert_eq!(
             config.http.keys().collect::<Vec<_>>(),
             ["ci", "forge"]
@@ -555,7 +567,85 @@ mod tests {
             ["dev", "prod", "stage"]
         );
         assert_eq!(config.secrets.idle_timeout, Duration::from_mins(30));
-        assert!(config.http["forge"].read_only);
+        assert!(config.http.values().all(|u| u.read_only));
+        assert_eq!(
+            action(&config, "ci", "GET", "/jobs/team/api/json"),
+            Some(Action::Allow)
+        );
+    }
+
+    #[test]
+    fn dev_example_writes_to_ci_and_forge_but_not_production() {
+        let config = parse(DEV).unwrap();
+        assert_eq!(
+            config.db.keys().collect::<Vec<_>>(),
+            ["dev", "prod", "stage"]
+        );
+        assert!(config.http.values().all(|u| !u.read_only));
+        let cases = [
+            (
+                "ci",
+                "POST",
+                "/jobs/team/jobs/app/jobs/PR-12/build-with-parameters",
+                Some(Action::Allow),
+            ),
+            (
+                "ci",
+                "POST",
+                "/jobs/team/jobs/release_jobs/jobs/shop/build-with-parameters",
+                Some(Action::Deny),
+            ),
+            (
+                "ci",
+                "POST",
+                "/jobs/team/jobs/release_jobs/jobs/shop/build",
+                Some(Action::Deny),
+            ),
+            ("ci", "POST", "/admin/script", None),
+            (
+                "forge",
+                "POST",
+                "/repos/example_team/shop-app/pulls",
+                Some(Action::Allow),
+            ),
+            (
+                "forge",
+                "PUT",
+                "/repos/example_team/shop-app/pulls/115",
+                Some(Action::Allow),
+            ),
+            (
+                "forge",
+                "POST",
+                "/repos/example_team/shop-app/pulls/115/merge",
+                Some(Action::Confirm),
+            ),
+            (
+                "forge",
+                "DELETE",
+                "/repos/example_team/shop-app/pulls/115",
+                None,
+            ),
+            (
+                "forge",
+                "POST",
+                "/repos/example_team/shop-app/pulls/115/decline",
+                None,
+            ),
+            (
+                "forge",
+                "POST",
+                "/repos/other/x/pulls",
+                None,
+            ),
+        ];
+        for (upstream, method, path, expected) in cases {
+            assert_eq!(
+                action(&config, upstream, method, path),
+                expected,
+                "{method} {upstream} {path}"
+            );
+        }
     }
 
     #[test]

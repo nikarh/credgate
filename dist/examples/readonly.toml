@@ -1,6 +1,8 @@
-# credgate config: copy what you need to /etc/credgate/config.toml (owned by root, not
-# writable by anyone else: credgate refuses it otherwise), then restart the user unit with
-# `systemctl --user restart credgate`.
+# credgate, read-only: agents can look at CI, the git forge and the databases, but not change
+# anything. Copy to /etc/credgate/config.toml (owned by root, not writable by anyone else:
+# credgate refuses it otherwise) and restart: systemctl --user restart credgate
+#
+# dev.toml next to this one is the same with the git forge and CI writable.
 
 [server]
 # Also listen on loopback TCP, for MCP clients that can't use the unix socket
@@ -15,22 +17,22 @@ confirm_timeout = "60s"
 idle_timeout = "30m"
 
 # Each entry selects exactly one Secret Service item by its attributes. KeePassXC exposes
-# Title, UserName, URL, Path (group path and title) and Uuid. The password is the secret,
+# Title, UserName, URL and Uuid; keep titles unique in the exposed group. The password is the secret,
 # the UserName is used as the user name unless the config sets one.
 [secrets.entries.ci]
-attributes = { Title = "CI API token" }
+attributes = { Title = "credgate ci" }
 
 [secrets.entries.forge]
-attributes = { Title = "Forge API token" }
+attributes = { Title = "credgate forge" }
 
 [secrets.entries.db-prod]
-attributes = { Path = "Work/Shop/db readonly prod" }
+attributes = { Title = "credgate db prod" }
 
 [secrets.entries.db-stage]
-attributes = { Path = "Work/Shop/db readonly stage" }
+attributes = { Title = "credgate db stage" }
 
 [secrets.entries.db-dev]
-attributes = { Path = "Work/Shop/db readonly dev" }
+attributes = { Title = "credgate db dev" }
 
 # HTTP upstreams: /http/<name>/<path> goes to <base_url>/<path> with the credentials added,
 # and the MCP tool http_<name> does the same. Rules are checked in order, the first match
@@ -39,26 +41,17 @@ attributes = { Path = "Work/Shop/db readonly dev" }
 description = "Example CI server"
 base_url = "https://ci.example.internal"
 auth = { type = "basic", secret = "ci", username = "ci-bot@example.com" }
+read_only = true
 
 [[http.ci.rules]]
 methods = ["GET", "HEAD"]
 paths = ["/**"]
 
-# Deploys wait for a click on the desktop notification.
-[[http.ci.rules]]
-methods = ["POST"]
-paths = ["/jobs/team/jobs/release_jobs/**"]
-action = "confirm"
-
-[[http.ci.rules]]
-methods = ["POST"]
-paths = ["/jobs/**/build", "/jobs/**/build-with-parameters", "/jobs/**/stop", "/queue/cancel"]
-
 [http.forge]
 description = "Git forge API, example_team organization"
 base_url = "https://forge.example.com/api/v1"
 auth = { type = "bearer", secret = "forge" }
-# The token can't be limited to reading, so credgate does it.
+# Whatever the token could do, only GET and HEAD go through.
 read_only = true
 
 [[http.forge.rules]]
