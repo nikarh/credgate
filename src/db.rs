@@ -8,7 +8,7 @@
 //! refuses data modifying statements. The database role should still be read-only: all of
 //! this keeps mistakes from happening, a read-only role makes them impossible.
 
-use std::{collections::BTreeMap, fmt::Write as _, time::Duration};
+use std::{collections::BTreeMap, fmt::Write as _, net::IpAddr, time::Duration};
 
 use serde_json::Value;
 use tokio::sync::Semaphore;
@@ -209,14 +209,44 @@ impl Db {
                  -c idle_in_transaction_session_timeout={idle}",
                 ms(self.cfg.lock_timeout)
             ));
-        if let Some(tls) = &self.tls {
-            pg.ssl_mode(tokio_postgres::config::SslMode::Require);
-            let (client, conn) = pg.connect(tls.clone()).await.map_err(|e| pg_error(&e))?;
-            Ok((client, tokio::spawn(async move { drop(conn.await) })))
+        pg.ssl_mode(if self.tls.is_some() {
+            tokio_postgres::config::SslMode::Require
         } else {
-            pg.ssl_mode(tokio_postgres::config::SslMode::Disable);
-            let (client, conn) = pg.connect(NoTls).await.map_err(|e| pg_error(&e))?;
-            Ok((client, tokio::spawn(async move { drop(conn.await) })))
+            tokio_postgres::config::SslMode::Disable
+        });
+
+        // Resolved here rather than by tokio-postgres, which tries every address but only
+        // reports the last error: an unroutable IPv6 address would hide why IPv4 failed.
+        let mut ips: Vec<IpAddr> = tokio::net::lookup_host((self.cfg.host.as_str(), self.cfg.port))
+            .await
+            .map_err(|e| format!("can't resolve {}: {e}", self.cfg.host))?
+            .map(|a| a.ip())
+            .collect();
+        ips.sort_by_key(IpAddr::is_ipv6);
+        ips.dedup();
+        let mut errors = Vec::new();
+        for ip in ips {
+            // The host name stays for TLS verification, the address is where to connect.
+            let mut attempt = pg.clone();
+            attempt.hostaddr(ip);
+            let result =
+                match &self.tls {
+                    Some(tls) => attempt.connect(tls.clone()).await.map(|(client, conn)| {
+                        (client, tokio::spawn(async move { drop(conn.await) }))
+                    }),
+                    None => attempt.connect(NoTls).await.map(|(client, conn)| {
+                        (client, tokio::spawn(async move { drop(conn.await) }))
+                    }),
+                };
+            match result {
+                Ok(connected) => return Ok(connected),
+                Err(e) => errors.push(format!("{ip}: {}", pg_error(&e))),
+            }
+        }
+        if errors.is_empty() {
+            Err(format!("{} resolves to no addresses", self.cfg.host))
+        } else {
+            Err(errors.join("; "))
         }
     }
 }
