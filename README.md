@@ -26,33 +26,84 @@ see them.
 
 ## Install
 
+With [mise](https://mise.jdx.dev) (it brings nfpm; Rust comes from `rust-toolchain.toml`):
+
 ```sh
-mise install                # nfpm
-cargo build --locked --release --target x86_64-unknown-linux-musl  # needs the musl package
-scripts/package.sh target/x86_64-unknown-linux-musl/release/credgate out
-sudo pacman -U out/credgate-x86_64.pkg.tar.zst
+mise run package    # static release binary, then out/credgate-x86_64.pkg.tar.zst
+mise run install    # the same, then sudo pacman -U
 ```
 
-CI builds the same package (the `credgate-x86_64.pkg.tar.zst` artifact).
+`mise run build` only builds the binary. ring needs a C compiler for the musl target:
+`musl-gcc` from the `musl` package if it is installed, the system gcc otherwise. CI builds
+the same package (the `credgate-x86_64.pkg.tar.zst` artifact).
 
-Then write `/etc/credgate/config.toml` (see [dist/config.example.toml](dist/config.example.toml),
-installed as `/usr/share/doc/credgate/config.example.toml`) and start the user unit:
+## Configure
+
+There are two example configs, installed in `/usr/share/doc/credgate/examples`:
+
+- [readonly.toml](dist/examples/readonly.toml): agents can read CI, the git forge and the
+  databases and change nothing. Both upstreams are `read_only`.
+- [dev.toml](dist/examples/dev.toml): agents can open and update pull requests and run and
+  stop CI builds. Merging waits for a click on the desktop notification. The deploy jobs
+  (which deploy to production) are denied, and the databases are read-only as always.
 
 ```sh
+sudo install -m 644 /usr/share/doc/credgate/examples/dev.toml /etc/credgate/config.toml
 sudo $EDITOR /etc/credgate/config.toml
 credgate check-config
-systemctl --user enable --now credgate
+systemctl --user daemon-reload && systemctl --user enable --now credgate
 ```
 
-### KeePassXC
+Changes need a restart: `systemctl --user restart credgate`.
 
-Enable *Settings > Secret Service Integration*, expose the group with the entries in the
-database's *Secret Service Integration* settings, and keep *Confirm when passwords are
-retrieved by clients* on. Don't tick *Remember* in the dialog: the dialog is what tells you
-something asked for the secrets. Expect it once after login and after each idle timeout,
-for `/usr/bin/credgate`, and treat any other dialog as suspicious.
+## Secrets
 
-### MCP clients
+credgate reads secrets from the Secret Service, the D-Bus API that KeePassXC implements.
+
+1. **KeePassXC:** in *Tools > Settings > Secret Service Integration*, enable the integration
+   and keep *Confirm when passwords are retrieved by clients* on. Only one program can be
+   the Secret Service, so gnome-keyring's secrets component must not run.
+2. **A group for credgate:** create one, say `credgate`. In *Database > Database Settings >
+   Secret Service Integration*, expose only that group, so nothing else is visible over D-Bus.
+3. **One entry per secret** in that group, each with a unique title:
+
+   | Title | User name | Password |
+   |---|---|---|
+   | `credgate ci` | your CI user id | a CI server API token |
+   | `credgate forge` | | a git forge access token (sent as Bearer) |
+   | `credgate db prod` | the database role | its password |
+
+   The password is always the secret. The user name is used for basic auth and database
+   logins, unless the config sets `username`.
+4. **Point the config at them:** each `[secrets.entries.<name>]` selects one entry by its
+   attributes (`Title`, `UserName`, `URL` or `Uuid`), and upstreams and databases refer to
+   `<name>`:
+
+   ```toml
+   [secrets.entries.ci]
+   attributes = { Title = "credgate ci" }
+
+   [http.ci]
+   auth = { type = "basic", secret = "ci" }
+   ```
+
+   No match, or more than one, is an error that names the entry.
+5. **Database roles:** make them read-only on the server too. credgate keeps queries from
+   writing by mistake, the role makes it impossible:
+
+   ```sql
+   CREATE ROLE agent_ro LOGIN PASSWORD '...';
+   GRANT pg_read_all_data TO agent_ro;                     -- SELECT on everything, nothing else
+   ALTER ROLE agent_ro SET default_transaction_read_only = on;
+   ```
+
+The first request after login (or after the idle timeout, or after the database locked)
+opens one KeePassXC dialog for all the entries, asking on behalf of `/usr/bin/credgate`.
+Don't tick *Remember*: the dialog is how you notice that something asked for the secrets,
+and any dialog for another program is suspicious. Then delete the old token files
+(`~/.ci_token`, `~/.forge-token`).
+
+## MCP clients
 
 ```sh
 http://127.0.0.1:7341/mcp
@@ -73,6 +124,24 @@ curl --unix-socket /run/user/$(id -u)/credgate/credgate.sock \
 ```
 
 `Location` headers into an upstream come back as `/http/<name>/...`.
+
+## Who can call it
+
+Your own processes, and nothing else:
+
+- **Same user only.** On the unix socket the kernel says who connected (`SO_PEERCRED`). On
+  loopback TCP, credgate finds the owner of the client's socket in `/proc/net/tcp`. Other
+  users, and callers it can't identify, get 403. The socket is also mode 0600 in a 0700
+  directory.
+- **No web pages.** A page can make the browser send requests to localhost, but those carry
+  `Origin` or `Sec-Fetch-*` headers, or a foreign `Host` after DNS rebinding. All of those
+  are refused.
+
+There is no per-program gate: an agent, a script or a compromised dependency running as you
+can all call it, just as they could read the token files before. Only the policy limits
+them: the rules, `read_only`, read-only databases, confirmations, and the audit log
+recording the exe and pid of every caller. Gating by program would need agents to run as a
+different user.
 
 ## How it is protected
 
