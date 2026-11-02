@@ -1,0 +1,5 @@
+[toolchain]
+channel = "1.99.1"
+components = ["clippy", "rustfmt"]
+# Packaged builds are static (musl), so LD_PRELOAD and friends can't inject code.
+targets = ["x86_64-unknown-linux-musl"]

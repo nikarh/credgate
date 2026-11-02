@@ -1,0 +1,9 @@
+too-many-arguments-threshold = 20
+allow-unwrap-in-consts = true
+allow-expect-in-consts = true
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
+doc-valid-idents = ["KeePassXC", ".."]
+# Pulled in by dependencies at two versions each, nothing to do about them here.
+allowed-duplicate-crates = ["base64", "bitflags", "getrandom", "syn", "wasi", "windows-sys"]
