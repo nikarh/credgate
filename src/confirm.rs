@@ -1,0 +1,105 @@
+//! Asking on the desktop before a request goes through, with a notification that has
+//! Allow and Deny actions. No answer within the timeout counts as Deny.
+
+use std::{collections::HashMap, time::Duration};
+
+use futures_util::StreamExt;
+use tokio::sync::Mutex;
+use zbus::{MatchRule, MessageStream, message::Type as MessageType, wire::Variant};
+
+use crate::secrets::service::session_bus;
+
+const DEST: &str = "org.freedesktop.Notifications";
+const PATH: &str = "/org/freedesktop/Notifications";
+const IFACE: &str = "org.freedesktop.Notifications";
+
+pub struct Confirmer {
+    timeout: Duration,
+    /// One question at a time.
+    lock: Mutex<()>,
+}
+
+impl Confirmer {
+    pub fn new(timeout: Duration) -> Self {
+        Self {
+            timeout,
+            lock: Mutex::new(()),
+        }
+    }
+
+    /// Whether the user allowed it. Errors (no notification daemon) count as Deny.
+    pub async fn ask(&self, summary: &str, body: &str) -> Result<bool, String> {
+        let _one = self.lock.lock().await;
+        self.ask_inner(summary, body)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn ask_inner(&self, summary: &str, body: &str) -> zbus::Result<bool> {
+        let conn = session_bus().await?;
+        let signals = |member: &'static str| -> zbus::Result<MatchRule<'static>> {
+            MatchRule::builder()
+                .msg_type(MessageType::Signal)
+                .interface(IFACE)
+                .member(member)
+                .path(PATH)
+                .build()
+        };
+        let mut actions =
+            MessageStream::for_match_rule(signals("ActionInvoked")?, &conn, None).await?;
+        let mut closed =
+            MessageStream::for_match_rule(signals("NotificationClosed")?, &conn, None).await?;
+
+        let mut hints: HashMap<&str, Variant<'_>> = HashMap::new();
+        hints.insert("urgency", Variant::from(2u8));
+        let timeout_ms = i32::try_from(self.timeout.as_millis()).unwrap_or(i32::MAX);
+        let reply = conn
+            .call_method(
+                Some(DEST),
+                PATH,
+                Some(IFACE),
+                "Notify",
+                &(
+                    "credgate",
+                    0u32,
+                    "dialog-password",
+                    summary,
+                    body,
+                    vec!["allow", "Allow", "deny", "Deny"],
+                    hints,
+                    timeout_ms,
+                ),
+            )
+            .await?;
+        let id: u32 = reply.body().deserialize()?;
+
+        let answer = tokio::time::timeout(self.timeout, async {
+            loop {
+                tokio::select! {
+                    Some(Ok(msg)) = actions.next() => {
+                        let (nid, action): (u32, String) = msg.body().deserialize()?;
+                        if nid == id {
+                            return Ok::<bool, zbus::Error>(action == "allow");
+                        }
+                    }
+                    Some(Ok(msg)) = closed.next() => {
+                        let (nid, _reason): (u32, u32) = msg.body().deserialize()?;
+                        if nid == id {
+                            return Ok(false);
+                        }
+                    }
+                    else => return Ok(false),
+                }
+            }
+        })
+        .await;
+        let allowed = match answer {
+            Ok(result) => result?,
+            Err(_) => false,
+        };
+        let _ = conn
+            .call_method(Some(DEST), PATH, Some(IFACE), "CloseNotification", &(id,))
+            .await;
+        Ok(allowed)
+    }
+}

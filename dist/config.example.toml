@@ -1,0 +1,98 @@
+# credgate config: copy what you need to /etc/credgate/config.toml (owned by root, not
+# writable by anyone else: credgate refuses it otherwise), then restart the user unit with
+# `systemctl --user restart credgate`.
+
+[server]
+# Also listen on loopback TCP, for MCP clients that can't use the unix socket
+# (/run/user/<uid>/credgate/credgate.sock). Other users' connections are refused either way.
+tcp = "127.0.0.1:7341"
+# How long a confirmation notification waits before it counts as Deny.
+confirm_timeout = "60s"
+
+[secrets]
+# Secrets are read from the Secret Service (KeePassXC) on the first request, all in one go,
+# and forgotten this long after the last request that used them, or when the database locks.
+idle_timeout = "30m"
+
+# Each entry selects exactly one Secret Service item by its attributes. KeePassXC exposes
+# Title, UserName, URL, Path (group path and title) and Uuid. The password is the secret,
+# the UserName is used as the user name unless the config sets one.
+[secrets.entries.ci]
+attributes = { Title = "CI API token" }
+
+[secrets.entries.forge]
+attributes = { Title = "Forge API token" }
+
+[secrets.entries.db-prod]
+attributes = { Path = "Work/Shop/db readonly prod" }
+
+[secrets.entries.db-stage]
+attributes = { Path = "Work/Shop/db readonly stage" }
+
+[secrets.entries.db-dev]
+attributes = { Path = "Work/Shop/db readonly dev" }
+
+# HTTP upstreams: /http/<name>/<path> goes to <base_url>/<path> with the credentials added,
+# and the MCP tool http_<name> does the same. Rules are checked in order, the first match
+# decides (action = "allow", "confirm" or "deny"), and no match means deny.
+[http.ci]
+description = "Example CI server"
+base_url = "https://ci.example.internal"
+auth = { type = "basic", secret = "ci", username = "ci-bot@example.com" }
+
+[[http.ci.rules]]
+methods = ["GET", "HEAD"]
+paths = ["/**"]
+
+# Deploys wait for a click on the desktop notification.
+[[http.ci.rules]]
+methods = ["POST"]
+paths = ["/jobs/team/jobs/release_jobs/**"]
+action = "confirm"
+
+[[http.ci.rules]]
+methods = ["POST"]
+paths = ["/jobs/**/build", "/jobs/**/build-with-parameters", "/jobs/**/stop", "/queue/cancel"]
+
+[http.forge]
+description = "Git forge API, example_team organization"
+base_url = "https://forge.example.com/api/v1"
+auth = { type = "bearer", secret = "forge" }
+# The token can't be limited to reading, so credgate does it.
+read_only = true
+
+[[http.forge.rules]]
+methods = ["GET"]
+paths = ["/repos/example_team/**", "/orgs/example_team/**"]
+
+# Databases: MCP tools db_<name>_query and db_<name>_explain. Every query runs on its own
+# connection in a read-only transaction with the timeouts and limits below. Give the role
+# read-only grants as well, ideally on a replica.
+[db.prod]
+description = "Shop production (read replica)"
+host = "localhost"
+port = 15432
+dbname = "shop"
+secret = "db-prod"
+# A local tunnel (SSH) is plain TCP to localhost; TLS with a verified certificate is
+# the default and required for anything else.
+tls = "disable"
+statement_timeout = "15s"
+max_rows = 200
+# At most this many queries (each on its own connection) at once, the rest wait.
+max_connections = 2
+
+[db.stage]
+host = "stage-db.example.internal"
+dbname = "shop"
+secret = "db-stage"
+# The database server's CA bundle, root owned like this file.
+ca_file = "/etc/credgate/db-ca.pem"
+settings = { work_mem = "64MB" }
+
+[db.dev]
+host = "dev-db.example.internal"
+dbname = "shop"
+username = "readonly"
+secret = "db-dev"
+ca_file = "/etc/credgate/db-ca.pem"
