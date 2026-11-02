@@ -236,6 +236,9 @@ pub struct Database {
     /// wait for one to finish, up to the connect and statement timeouts.
     #[serde(default = "defaults::max_connections")]
     pub max_connections: usize,
+    /// The schema queries run in (their `search_path` is it, then `public`), unless a tool
+    /// call names another. Without it, the role's default `search_path` applies.
+    pub schema: Option<String>,
     /// More settings for every query transaction (`SET LOCAL`), on top of the defaults
     /// (`work_mem = 32MB`, `max_parallel_workers_per_gather = 0`).
     #[serde(default)]

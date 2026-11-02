@@ -107,6 +107,12 @@ fn initialize(params: &Value) -> Value {
 }
 
 fn tools(state: &AppState) -> Vec<Value> {
+    let mut tools = http_tools(state);
+    tools.extend(db_tools(state));
+    tools
+}
+
+fn http_tools(state: &AppState) -> Vec<Value> {
     let mut tools = Vec::new();
     for (name, up) in &state.http {
         let cfg = &up.cfg;
@@ -162,6 +168,11 @@ fn tools(state: &AppState) -> Vec<Value> {
             },
         }));
     }
+    tools
+}
+
+fn db_tools(state: &AppState) -> Vec<Value> {
+    let mut tools = Vec::new();
     for (name, db) in &state.dbs {
         let cfg = &db.cfg;
         let about = cfg
@@ -169,11 +180,19 @@ fn tools(state: &AppState) -> Vec<Value> {
             .as_ref()
             .map(|d| format!("{d}\n\n"))
             .unwrap_or_default();
+        let schema = match &cfg.schema {
+            Some(s) => format!(
+                " Tables are looked up in schema {s} (then public) unless the schema argument names another."
+            ),
+            None => " The schema argument sets the schema tables are looked up in (then public)."
+                .to_owned(),
+        };
         let limits = format!(
-            "Read-only transaction, statement timeout {}s, at most {} rows.",
+            "Read-only transaction, statement timeout {}s, at most {} rows.{schema}",
             cfg.statement_timeout.as_secs(),
             cfg.max_rows
         );
+        let schema_arg = json!({ "type": "string", "description": "Schema to look up tables in (the search_path, then public)" });
         let read_only = json!({ "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false });
         tools.push(json!({
             "name": format!("db_{name}_query"),
@@ -183,6 +202,7 @@ fn tools(state: &AppState) -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "sql": { "type": "string", "description": "One SQL query" },
+                    "schema": schema_arg,
                     "max_rows": { "type": "integer", "minimum": 1, "maximum": cfg.max_rows, "description": "Return at most this many rows" },
                 },
                 "required": ["sql"],
@@ -198,6 +218,7 @@ fn tools(state: &AppState) -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "sql": { "type": "string" },
+                    "schema": schema_arg,
                     "analyze": { "type": "boolean", "default": false },
                 },
                 "required": ["sql"],
@@ -235,6 +256,8 @@ struct HttpArgs {
 struct QueryArgs {
     sql: String,
     #[serde(default)]
+    schema: Option<String>,
+    #[serde(default)]
     max_rows: Option<u32>,
 }
 
@@ -242,6 +265,8 @@ struct QueryArgs {
 #[serde(deny_unknown_fields)]
 struct ExplainArgs {
     sql: String,
+    #[serde(default)]
+    schema: Option<String>,
     #[serde(default)]
     analyze: bool,
 }
@@ -283,7 +308,9 @@ async fn call_tool(
                 "db_query",
                 &args.sql,
                 async |db, secrets| {
-                    let rows = db.query(secrets, &args.sql, args.max_rows).await?;
+                    let rows = db
+                        .query(secrets, &args.sql, args.schema.as_deref(), args.max_rows)
+                        .await?;
                     let n = rows.rows.len();
                     Ok((
                         serde_json::to_string(&rows).map_err(|e| e.to_string())?,
@@ -305,7 +332,9 @@ async fn call_tool(
                 "db_explain",
                 &args.sql,
                 async |db, secrets| {
-                    let plan = db.explain(secrets, &args.sql, args.analyze).await?;
+                    let plan = db
+                        .explain(secrets, &args.sql, args.schema.as_deref(), args.analyze)
+                        .await?;
                     Ok((
                         serde_json::to_string(&plan).map_err(|e| e.to_string())?,
                         None,

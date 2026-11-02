@@ -56,12 +56,13 @@ impl Db {
         &self,
         secrets: &Secrets,
         sql: &str,
+        schema: Option<&str>,
         max_rows: Option<u32>,
     ) -> Result<Rows, String> {
         let sql = statement(sql)?;
         let max_rows = max_rows.map_or(self.cfg.max_rows, |n| n.clamp(1, self.cfg.max_rows));
         self.run(secrets, async |client: &mut Client| {
-            let tx = self.begin(client).await?;
+            let tx = self.begin(client, schema).await?;
             let wrapped = format!("SELECT row_to_json(q)::text FROM (\n{sql}\n) AS q");
             let stmt = tx.prepare(&wrapped).await.map_err(|e| pg_error(&e))?;
             let params: &[&(dyn ToSql + Sync)] = &[];
@@ -99,11 +100,12 @@ impl Db {
         &self,
         secrets: &Secrets,
         sql: &str,
+        schema: Option<&str>,
         analyze: bool,
     ) -> Result<Value, String> {
         let sql = statement(sql)?;
         self.run(secrets, async |client: &mut Client| {
-            let tx = self.begin(client).await?;
+            let tx = self.begin(client, schema).await?;
             let options = if analyze {
                 "FORMAT JSON, ANALYZE, BUFFERS"
             } else {
@@ -123,6 +125,7 @@ impl Db {
     async fn begin<'c>(
         &self,
         client: &'c mut Client,
+        schema: Option<&str>,
     ) -> Result<tokio_postgres::Transaction<'c>, String> {
         let tx = client
             .build_transaction()
@@ -134,6 +137,15 @@ impl Db {
             tx.execute("SELECT set_config($1, $2, true)", &[&k, &v])
                 .await
                 .map_err(|e| pg_error(&e))?;
+        }
+        if let Some(schema) = schema.or(self.cfg.schema.as_deref()) {
+            // Quoted by Postgres, so the name can't be anything but a name.
+            tx.execute(
+                "SELECT set_config('search_path', quote_ident($1) || ', public', true)",
+                &[&schema],
+            )
+            .await
+            .map_err(|e| pg_error(&e))?;
         }
         Ok(tx)
     }

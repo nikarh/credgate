@@ -66,6 +66,8 @@ description = "Shop production (read replica)"
 host = "localhost"
 port = 15432
 dbname = "shop"
+# Tables are looked up here (then in public); tool calls can name another schema.
+schema = "shop"
 secret = "db-prod"
 # A local tunnel (SSH) is plain TCP to localhost; TLS with a verified certificate is
 # the default and required for anything else.

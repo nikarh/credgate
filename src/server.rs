@@ -259,6 +259,7 @@ mod tests {
         statement_timeout = "1s"
         max_rows = 3
         max_connections = 1
+        schema = "information_schema"
     "#;
 
     /// Answers with what it got, and a redirect back into itself for `/base/queue`.
@@ -628,6 +629,38 @@ mod tests {
         assert!(is_error, "{text}");
         let (is_error, text) = tool(&app, "db_local_explain", json!({ "sql": "select 1" })).await;
         assert!(!is_error && text.contains("\"Plan\""), "{text}");
+    }
+
+    #[tokio::test]
+    async fn db_queries_run_in_the_configured_or_requested_schema() {
+        let app = app().await;
+        if pg().is_none() {
+            return;
+        }
+        let sql = "select current_schemas(false)::text s";
+        let (is_error, text) = tool(&app, "db_local_query", json!({ "sql": sql })).await;
+        assert_eq!(
+            (is_error, text.as_str()),
+            (false, r#"{"rows":[{"s":"{information_schema,public}"}]}"#)
+        );
+        let (is_error, text) = tool(
+            &app,
+            "db_local_query",
+            json!({ "sql": sql, "schema": "pg_catalog" }),
+        )
+        .await;
+        assert_eq!(
+            (is_error, text.as_str()),
+            (false, r#"{"rows":[{"s":"{pg_catalog,public}"}]}"#)
+        );
+        // A name, never SQL.
+        let (is_error, text) = tool(
+            &app,
+            "db_local_query",
+            json!({ "sql": "select 1 a", "schema": "x', 'y" }),
+        )
+        .await;
+        assert_eq!((is_error, text.as_str()), (false, r#"{"rows":[{"a":1}]}"#));
     }
 
     #[tokio::test]
