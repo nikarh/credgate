@@ -6,7 +6,8 @@
 //! names the process asking for secrets, and that has to be one that can't be tampered with:
 //!
 //! - It's static (musl), so the dynamic loader and `LD_PRELOAD` play no part.
-//! - It isn't dumpable, so other processes of the user can't ptrace it or read its memory.
+//! - It isn't dumpable, so other processes of the user can't ptrace it or read its memory
+//!   (except for a moment when it connects to KeePassXC, see [`visible`]).
 //! - It isn't traced from the start either (a debugger that started it).
 //! - It's `/usr/bin/credgate`, owned by root.
 //! - It runs as the packaged unit, `/usr/lib/systemd/user/credgate.service`, with no drop-ins
@@ -35,6 +36,49 @@ pub fn harden() -> Result<(), String> {
         return Err(format!("traced by pid {}", tracer.unwrap_or("?")));
     }
     Ok(())
+}
+
+/// Runs `f` with the process dumpable, then makes it non-dumpable again.
+///
+/// KeePassXC names the program asking for secrets from `/proc/<pid>/exe` (and shows it as
+/// invalid when it can't), and the kernel makes that link unreadable while a process isn't
+/// dumpable. KeePassXC reads it on the first call of each D-Bus connection, so the window
+/// is one round trip on the session bus, before any secret is read. It only opens when
+/// Yama restricts ptrace (`kernel.yama.ptrace_scope` 1 or more): then no process of the
+/// user's can attach or open `/proc/<pid>/mem` meanwhile, dumpable or not. Being traced
+/// afterwards anyway ends the process.
+pub async fn visible<T>(f: impl Future<Output = T>) -> T {
+    if !ptrace_restricted() {
+        tracing::warn!(
+            "kernel.yama.ptrace_scope is 0, so KeePassXC can't be shown which program asks"
+        );
+        return f.await;
+    }
+    if let Err(e) = nix::sys::prctl::set_dumpable(true) {
+        tracing::warn!("can't make the process dumpable for KeePassXC: {e}");
+        return f.await;
+    }
+    let _guard = Hidden;
+    f.await
+}
+
+/// Makes the process non-dumpable again when dropped, also when the future is cancelled.
+struct Hidden;
+
+impl Drop for Hidden {
+    fn drop(&mut self) {
+        if let Err(e) = harden() {
+            tracing::error!("{e}, stopping");
+            std::process::abort();
+        }
+    }
+}
+
+fn ptrace_restricted() -> bool {
+    std::fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope")
+        .ok()
+        .and_then(|s| s.trim().parse::<u8>().ok())
+        .is_some_and(|scope| scope >= 1)
 }
 
 /// The checks of packaged builds.

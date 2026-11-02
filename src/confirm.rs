@@ -1,5 +1,6 @@
-//! Asking on the desktop before a request goes through, with a notification that has
-//! Allow and Deny actions. No answer within the timeout counts as Deny.
+//! Desktop notifications: asking before a request goes through, with Allow and Deny
+//! actions (no answer within the timeout counts as Deny), and telling the user what
+//! credgate waits for.
 
 use std::{collections::HashMap, time::Duration};
 
@@ -50,28 +51,15 @@ impl Confirmer {
         let mut closed =
             MessageStream::for_match_rule(signals("NotificationClosed")?, &conn, None).await?;
 
-        let mut hints: HashMap<&str, Variant<'_>> = HashMap::new();
-        hints.insert("urgency", Variant::from(2u8));
         let timeout_ms = i32::try_from(self.timeout.as_millis()).unwrap_or(i32::MAX);
-        let reply = conn
-            .call_method(
-                Some(DEST),
-                PATH,
-                Some(IFACE),
-                "Notify",
-                &(
-                    "credgate",
-                    0u32,
-                    "dialog-password",
-                    summary,
-                    body,
-                    vec!["allow", "Allow", "deny", "Deny"],
-                    hints,
-                    timeout_ms,
-                ),
-            )
-            .await?;
-        let id: u32 = reply.body().deserialize()?;
+        let id = show(
+            &conn,
+            summary,
+            body,
+            &["allow", "Allow", "deny", "Deny"],
+            timeout_ms,
+        )
+        .await?;
 
         let answer = tokio::time::timeout(self.timeout, async {
             loop {
@@ -97,9 +85,65 @@ impl Confirmer {
             Ok(result) => result?,
             Err(_) => false,
         };
-        let _ = conn
-            .call_method(Some(DEST), PATH, Some(IFACE), "CloseNotification", &(id,))
-            .await;
+        close(&conn, id).await;
         Ok(allowed)
     }
+}
+
+/// A notification that stays until this is dropped (within a tokio runtime).
+pub struct Notice {
+    conn: zbus::Connection,
+    id: u32,
+}
+
+impl Notice {
+    pub async fn show(summary: &str, body: &str) -> zbus::Result<Self> {
+        let conn = session_bus().await?;
+        let id = show(&conn, summary, body, &[], 0).await?;
+        Ok(Self { conn, id })
+    }
+}
+
+impl Drop for Notice {
+    fn drop(&mut self) {
+        let conn = self.conn.clone();
+        let id = self.id;
+        tokio::spawn(async move { close(&conn, id).await });
+    }
+}
+
+async fn show(
+    conn: &zbus::Connection,
+    summary: &str,
+    body: &str,
+    actions: &[&str],
+    timeout_ms: i32,
+) -> zbus::Result<u32> {
+    let mut hints: HashMap<&str, Variant<'_>> = HashMap::new();
+    hints.insert("urgency", Variant::from(2u8));
+    let reply = conn
+        .call_method(
+            Some(DEST),
+            PATH,
+            Some(IFACE),
+            "Notify",
+            &(
+                "credgate",
+                0u32,
+                "dialog-password",
+                summary,
+                body,
+                actions,
+                hints,
+                timeout_ms,
+            ),
+        )
+        .await?;
+    reply.body().deserialize()
+}
+
+async fn close(conn: &zbus::Connection, id: u32) {
+    let _ = conn
+        .call_method(Some(DEST), PATH, Some(IFACE), "CloseNotification", &(id,))
+        .await;
 }

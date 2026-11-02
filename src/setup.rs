@@ -30,7 +30,9 @@ pub async fn set_secrets(config: &Config, names: &[String]) -> Result<(), String
         return Err("the config has no secrets.entries".into());
     }
 
-    let conn = service::session_bus().await.map_err(|e| e.to_string())?;
+    let conn = service::secret_service_bus()
+        .await
+        .map_err(|e| e.to_string())?;
     let mut err = std::io::stderr();
     let mut changed = false;
     for (name, entry) in selected {

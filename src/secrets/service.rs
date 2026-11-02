@@ -68,6 +68,15 @@ pub async fn session_bus() -> Result<Connection, zbus::Error> {
         .await
 }
 
+/// A session bus connection that KeePassXC can name the program of: it reads the caller's
+/// `/proc/<pid>/exe` on the first call of a connection, so that call is made while the
+/// link is readable (see [`crate::launch::visible`]).
+pub async fn secret_service_bus() -> Result<Connection, zbus::Error> {
+    let conn = session_bus().await?;
+    crate::launch::visible(property(&conn, SERVICE_PATH, SERVICE, "Collections")).await?;
+    Ok(conn)
+}
+
 /// Finds an item for each entry (by its attributes) and reads all their secrets at once.
 pub async fn fetch(
     conn: &Connection,
@@ -200,11 +209,8 @@ async fn run_prompt(conn: &Connection, prompt: &OwnedObjectPath) -> Result<(), E
     let mut completed = MessageStream::for_match_rule(rule, conn, None).await?;
     conn.call_method(Some(DEST), prompt.as_str(), Some(PROMPT), "Prompt", &("",))
         .await?;
-    // The user answers the unlock dialog; give up after a while.
-    let msg = tokio::time::timeout(std::time::Duration::from_secs(120), completed.next())
-        .await
-        .map_err(|_| Error::Dismissed)?
-        .ok_or(Error::Dismissed)??;
+    // Waits for the user to answer the unlock dialog, the daemon gives up after a while.
+    let msg = completed.next().await.ok_or(Error::Dismissed)??;
     let (dismissed, _result): (bool, OwnedVariant) = msg.body().deserialize()?;
     if dismissed {
         Err(Error::Dismissed)
