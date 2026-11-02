@@ -1,0 +1,54 @@
+# nfpm config of the Arch Linux package, built by scripts/package.sh from a static release
+# binary. That script sets the variables.
+name: credgate
+arch: ${CREDGATE_ARCH}
+version: ${CREDGATE_VERSION}
+version_schema: none
+release: 1
+maintainer: Nikolay Arhipov <n@arhipov.net>
+description: Credentials gateway for AI agents, HTTP APIs and read-only database queries without handing out secrets
+homepage: https://github.com/nikarh/credgate
+license: MIT OR Apache-2.0
+
+overrides:
+  archlinux:
+    # Static, so nothing at runtime; the Secret Service (KeePassXC) and a notification
+    # daemon are optional.
+    depends: []
+    scripts:
+      postinstall: dist/packaging/arch/post_install.sh
+      preremove: dist/packaging/arch/pre_remove.sh
+
+contents:
+  # Root owned and not writable by the user, which is what keeps the user's other
+  # processes from swapping the binary that KeePassXC hands secrets to.
+  - src: target/package/credgate
+    dst: /usr/bin/credgate
+    file_info:
+      mode: 0755
+  - src: dist/credgate.service
+    dst: /usr/lib/systemd/user/credgate.service
+    file_info:
+      mode: 0644
+  - src: dist/config.toml
+    dst: /etc/credgate/config.toml
+    type: config|noreplace
+    file_info:
+      mode: 0644
+  - dst: /etc/credgate
+    type: dir
+    file_info:
+      mode: 0755
+  - src: dist/config.example.toml
+    dst: /usr/share/doc/credgate/config.example.toml
+  - src: README.md
+    dst: /usr/share/doc/credgate/README.md
+  - src: LICENSE-MIT
+    dst: /usr/share/licenses/credgate/LICENSE-MIT
+  - src: LICENSE-APACHE
+    dst: /usr/share/licenses/credgate/LICENSE-APACHE
+
+archlinux:
+  packager: Nikolay Arhipov <n@arhipov.net>
+  scripts:
+    postupgrade: dist/packaging/arch/post_upgrade.sh

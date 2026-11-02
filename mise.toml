@@ -1,0 +1,3 @@
+# Tools for packaging (Rust itself comes from rust-toolchain.toml).
+[tools]
+nfpm = "2.48.0"

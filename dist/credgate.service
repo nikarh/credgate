@@ -1,0 +1,29 @@
+[Unit]
+Description=credgate: credentials gateway for AI agents
+Documentation=file:///usr/share/doc/credgate/README.md
+# credgate refuses to start from anything but this file, without drop-ins: a changed unit
+# could start it in a way that lets other processes read the secrets it holds.
+
+[Service]
+Type=simple
+# Settings are in /etc/credgate/config.toml (root owned): change them there, then restart.
+ExecStart=/usr/bin/credgate serve
+Restart=on-failure
+RestartSec=2s
+RuntimeDirectory=credgate
+RuntimeDirectoryMode=0700
+StateDirectory=credgate
+StateDirectoryMode=0700
+UMask=0077
+
+# Secrets never go to swap or core dumps.
+MemorySwapMax=0
+LimitCORE=0
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=default.target
