@@ -237,9 +237,17 @@ pub struct Database {
     #[serde(default = "defaults::max_result_bytes")]
     pub max_result_bytes: usize,
     /// The most connections (and so queries) open at once to this database. Further queries
-    /// wait for one to finish, up to the connect and statement timeouts.
+    /// wait for one to finish, up to `queue_timeout`.
     #[serde(default = "defaults::max_connections")]
     pub max_connections: usize,
+    /// How long a query waits for one of `max_connections` to be free. Then it fails, telling
+    /// the agent that the database is busy.
+    #[serde(default = "defaults::queue_timeout", deserialize_with = "duration")]
+    pub queue_timeout: Duration,
+    /// How long an unused connection stays open for the next query. Connecting costs several
+    /// round trips (TLS, authentication), which add up on a distant database.
+    #[serde(default = "defaults::keep_idle", deserialize_with = "duration")]
+    pub keep_idle: Duration,
     /// The schema queries run in (their `search_path` is it, then `public`), unless a tool
     /// call names another. Without it, the role's default `search_path` applies.
     pub schema: Option<String>,
@@ -294,6 +302,12 @@ mod defaults {
     }
     pub fn max_connections() -> usize {
         2
+    }
+    pub fn queue_timeout() -> Duration {
+        Duration::from_secs(10)
+    }
+    pub fn keep_idle() -> Duration {
+        Duration::from_mins(10)
     }
 }
 

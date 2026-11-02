@@ -36,7 +36,7 @@ pub struct AppState {
     pub secrets: Arc<Store>,
     pub confirm: Confirmer,
     pub http: BTreeMap<String, Upstream>,
-    pub dbs: BTreeMap<String, Db>,
+    pub dbs: BTreeMap<String, Arc<Db>>,
 }
 
 impl AppState {
@@ -56,8 +56,8 @@ impl AppState {
             .db
             .into_iter()
             .map(|(name, cfg)| {
-                Db::new(cfg)
-                    .map(|d| (name.clone(), d))
+                Db::new(&name, cfg)
+                    .map(|d| (name.clone(), Arc::new(d)))
                     .map_err(|e| format!("db.{name}: {e}"))
             })
             .collect::<Result<_, _>>()?;
@@ -259,6 +259,7 @@ mod tests {
         statement_timeout = "1s"
         max_rows = 3
         max_connections = 1
+        queue_timeout = "{queue}"
         schema = "information_schema"
     "#;
 
@@ -304,6 +305,11 @@ mod tests {
     }
 
     async fn app() -> Router {
+        app_waiting("2s").await
+    }
+
+    /// With queries waiting up to `queue` for a connection.
+    async fn app_waiting(queue: &str) -> Router {
         let port = upstream().await;
         let mut text = CONFIG.replace("{port}", &port.to_string());
         let mut pg_password = String::new();
@@ -313,7 +319,8 @@ mod tests {
                     .replace("{host}", &p[0])
                     .replace("{pg_port}", &p[1])
                     .replace("{user}", &p[2])
-                    .replace("{dbname}", &p[4]),
+                    .replace("{dbname}", &p[4])
+                    .replace("{queue}", queue),
             );
             pg_password.clone_from(&p[3]);
         }
@@ -683,6 +690,59 @@ mod tests {
             started.elapsed() >= std::time::Duration::from_millis(800),
             "{:?}",
             started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn db_connections_are_reused_without_what_queries_left() {
+        let app = app().await;
+        if pg().is_none() {
+            return;
+        }
+        let (is_error, first) = tool(
+            &app,
+            "db_local_query",
+            json!({ "sql": "select pg_backend_pid() p, pg_advisory_lock(42)::text l" }),
+        )
+        .await;
+        assert!(!is_error, "{first}");
+        let (is_error, second) = tool(
+            &app,
+            "db_local_query",
+            json!({ "sql": "select pg_backend_pid() p, (select count(*) from pg_locks \
+                     where locktype = 'advisory' and pid = pg_backend_pid()) n" }),
+        )
+        .await;
+        assert!(!is_error, "{second}");
+        let pid = |text: &str| serde_json::from_str::<Value>(text).unwrap()["rows"][0]["p"].clone();
+        assert_eq!(pid(&first), pid(&second));
+        assert_eq!(
+            serde_json::from_str::<Value>(&second).unwrap()["rows"][0]["n"],
+            json!(0)
+        );
+    }
+
+    #[tokio::test]
+    async fn db_says_when_it_is_busy() {
+        let app = app_waiting("200ms").await;
+        if pg().is_none() {
+            return;
+        }
+        let slow = tool(
+            &app,
+            "db_local_query",
+            json!({ "sql": "select pg_sleep(0.8)::text s" }),
+        );
+        let busy = async {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            tool(&app, "db_local_query", json!({ "sql": "select 1 a" })).await
+        };
+        let (slow, (is_error, text)) = tokio::join!(slow, busy);
+        assert!(!slow.0, "{slow:?}");
+        assert!(is_error, "{text}");
+        assert!(
+            text.starts_with("database \"local\" is busy: all 1 of its connections are taken"),
+            "{text}"
         );
     }
 }

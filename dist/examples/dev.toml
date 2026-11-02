@@ -105,8 +105,12 @@ secret = "db-prod"
 tls = "disable"
 statement_timeout = "15s"
 max_rows = 200
-# At most this many queries (each on its own connection) at once, the rest wait.
+# At most this many queries (each on its own connection) at once. The rest wait up to
+# queue_timeout (10s), then fail telling the agent the database is busy.
 max_connections = 2
+# Unused connections stay open this long for the next query (connecting to a distant
+# database takes seconds).
+keep_idle = "10m"
 
 [db.stage]
 host = "stage-db.example.internal"

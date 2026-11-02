@@ -150,6 +150,9 @@ async fn serve(config_path: PathBuf, hardened: Result<(), String>) -> Result<(),
     );
     audit.log(audit::Event::system("started"));
     tokio::spawn(state.secrets.clone().watch());
+    for db in state.dbs.values() {
+        tokio::spawn(db.clone().reap(state.secrets.clone()));
+    }
     let result = server::serve(state.clone(), unix, tcp)
         .await
         .map_err(|e| e.to_string());

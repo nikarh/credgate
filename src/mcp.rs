@@ -307,9 +307,15 @@ async fn call_tool(
                 name,
                 "db_query",
                 &args.sql,
-                async |db, secrets| {
+                async |db, secrets, generation| {
                     let rows = db
-                        .query(secrets, &args.sql, args.schema.as_deref(), args.max_rows)
+                        .query(
+                            secrets,
+                            generation,
+                            &args.sql,
+                            args.schema.as_deref(),
+                            args.max_rows,
+                        )
                         .await?;
                     let n = rows.rows.len();
                     Ok((
@@ -331,9 +337,15 @@ async fn call_tool(
                 name,
                 "db_explain",
                 &args.sql,
-                async |db, secrets| {
+                async |db, secrets, generation| {
                     let plan = db
-                        .explain(secrets, &args.sql, args.schema.as_deref(), args.analyze)
+                        .explain(
+                            secrets,
+                            generation,
+                            &args.sql,
+                            args.schema.as_deref(),
+                            args.analyze,
+                        )
                         .await?;
                     Ok((
                         serde_json::to_string(&plan).map_err(|e| e.to_string())?,
@@ -354,8 +366,9 @@ async fn call_db(
     event: &'static str,
     sql: &str,
     f: impl AsyncFnOnce(
-        &crate::db::Db,
+        &Arc<crate::db::Db>,
         &crate::secrets::Secrets,
+        u64,
     ) -> Result<(String, Option<usize>), String>,
 ) -> Result<String, String> {
     let started = Instant::now();
@@ -365,7 +378,7 @@ async fn call_db(
     let result = async {
         let db = state.dbs.get(name).ok_or("no such database")?;
         let secrets = state.secrets.get().await.map_err(|e| e.to_string())?;
-        f(db, &secrets).await
+        f(db, &secrets, state.secrets.generation()).await
     }
     .await;
     ev.duration_ms = u64::try_from(started.elapsed().as_millis()).ok();
