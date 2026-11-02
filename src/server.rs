@@ -42,12 +42,12 @@ pub struct AppState {
 impl AppState {
     pub fn new(config: Config, audit: Arc<Audit>) -> Result<Self, String> {
         let secrets = Arc::new(Store::new(&config.secrets, audit.clone()));
-        let tls = crate::tls::client_config(None)?;
         let http = config
             .http
             .into_iter()
             .map(|(name, cfg)| {
-                Upstream::new(cfg, tls.clone())
+                crate::tls::client_config(cfg.ca_file.as_deref())
+                    .and_then(|tls| Upstream::new(cfg, tls))
                     .map(|u| (name.clone(), u))
                     .map_err(|e| format!("http.{name}: {e}"))
             })

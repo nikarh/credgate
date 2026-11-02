@@ -109,6 +109,10 @@ pub struct HttpUpstream {
     /// The most of a response body an MCP tool result shows.
     #[serde(default = "defaults::max_response_bytes")]
     pub max_response_bytes: usize,
+    /// PEM CA certificates to trust besides the bundled web roots, for an internal CA. Must
+    /// be root owned, like the config; the system bundle
+    /// (`/etc/ca-certificates/extracted/tls-ca-bundle.pem` on Arch) is.
+    pub ca_file: Option<PathBuf>,
     /// Checked in order, the first match decides. A request no rule matches is denied.
     #[serde(default)]
     pub rules: Vec<Rule>,
@@ -329,10 +333,13 @@ pub fn load(path: &Path, require_root_owned: bool) -> Result<Config, Error> {
         ParseError::Invalid(msg) => Error::Invalid(format!("{}: {msg}", path.display())),
     })?;
     if require_root_owned {
-        for db in config.db.values() {
-            if let Some(ca) = &db.ca_file {
-                check_root_owned(ca)?;
-            }
+        let ca_files = config
+            .db
+            .values()
+            .map(|d| &d.ca_file)
+            .chain(config.http.values().map(|u| &u.ca_file));
+        for ca in ca_files.flatten() {
+            check_root_owned(ca)?;
         }
     }
     Ok(config)
