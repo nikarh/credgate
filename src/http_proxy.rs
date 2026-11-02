@@ -288,15 +288,21 @@ pub fn check_path(path: &str) -> Result<(), &'static str> {
     {
         return Err("has a backslash, an empty segment or a control character");
     }
-    if path.split('/').any(|s| s == "." || s == "..") {
+    let lower = path.to_ascii_lowercase();
+    // An encoded slash is allowed inside a name (some CI servers write branch feature/x as
+    // feature%2Fx), but not to make a . or .. segment for an upstream that decodes it.
+    if lower
+        .split('/')
+        .flat_map(|segment| segment.split("%2f"))
+        .any(|part| part == "." || part == "..")
+    {
         return Err("has a . or .. segment");
     }
-    let lower = path.to_ascii_lowercase();
-    if ["%2e", "%2f", "%5c", "%00", "%25"]
+    if ["%2e", "%5c", "%00", "%25"]
         .iter()
         .any(|e| lower.contains(e))
     {
-        return Err("has an encoded dot, slash, backslash, percent or null");
+        return Err("has an encoded dot, backslash, percent or null");
     }
     Ok(())
 }
@@ -395,6 +401,7 @@ mod tests {
             "/2.0/repos/a/b/pulls/12",
             "/a%20b",
             "/jobs/x/",
+            "/jobs/team/jobs/feature%2Fx/api/json",
         ] {
             assert_eq!(check_path(p), Ok(()), "{p}");
         }
@@ -408,7 +415,8 @@ mod tests {
             "/jobs/./x",
             "/jobs/%2e%2e/manage",
             "/jobs/%2E%2E/manage",
-            "/a%2fb",
+            "/jobs/x%2F..%2Fmanage",
+            "/jobs/%2F.%2Fy",
             "/a\\b",
             "//evil.example.com/x",
             "/a/%252e%252e/b",
