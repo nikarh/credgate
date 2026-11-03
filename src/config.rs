@@ -32,6 +32,10 @@ pub struct Config {
     /// Postgres databases, by name. The MCP tools are `db_<name>_query` and `db_<name>_explain`.
     #[serde(default)]
     pub db: BTreeMap<String, Database>,
+    /// Networks that upstreams and databases may be reached through, with what the user has
+    /// to do when connecting through them fails (`[[networks]]`).
+    #[serde(default)]
+    pub networks: Vec<crate::network::Network>,
 }
 
 #[derive(Debug, Deserialize)]

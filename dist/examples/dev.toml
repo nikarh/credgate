@@ -126,3 +126,12 @@ dbname = "shop"
 username = "readonly"
 secret = "db-dev"
 ca_file = "/etc/credgate/db-ca.pem"
+
+# Networks that upstreams and databases are reached through. When connecting to an address
+# in one of them fails, the error tells the agent the hint, so it can ask the user.
+# A VPN gives private apps addresses in 10.20.0.0/16 (the tunnel
+# interface).
+[[networks]]
+name = "Example VPN"
+cidrs = ["10.20.0.0/16"]
+hint = "The VPN may be down or signed out. Ask the user to connect it, then retry"

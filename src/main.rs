@@ -7,6 +7,7 @@ mod db;
 mod http_proxy;
 mod launch;
 mod mcp;
+mod network;
 mod peer;
 mod secrets;
 mod server;

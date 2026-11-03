@@ -25,6 +25,9 @@ see them.
   telling the agent to ask you to unlock, while credgate keeps waiting (up to 5 minutes).
   After a denied dialog, requests fail for 30 seconds without asking again.
 - **Confirmation**: rules with `action = "confirm"` wait for Allow on a desktop notification.
+- **Network hints**: `[[networks]]` names address ranges an upstream or database may be
+  reached through, like a VPN. When connecting to an address in one fails,
+  the error says so and what the user has to do (sign in again), so the agent can ask.
 - **Audit log**: every request, decision and secret load as JSON lines, in
   `~/.local/state/credgate/audit.jsonl` and the journal (`journalctl --user -u credgate`).
 

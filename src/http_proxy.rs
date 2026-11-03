@@ -232,10 +232,19 @@ async fn send_inner(
         .headers(headers)
         .body(req.body);
     let builder = authorize(builder, &up.cfg.auth, secret, name)?;
-    builder
-        .send()
-        .await
-        .map_err(|e| Refused::Upstream(error_chain(&e)))
+    match builder.send().await {
+        Ok(resp) => Ok(resp),
+        Err(e) => {
+            let mut msg = error_chain(&e);
+            let url = &up.cfg.base_url;
+            if let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default())
+                && let Some(hint) = state.networks.hint_for(host, port).await
+            {
+                msg = format!("{msg}. {hint}");
+            }
+            Err(Refused::Upstream(msg))
+        }
+    }
 }
 
 fn authorize(

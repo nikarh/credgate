@@ -30,6 +30,7 @@ use tokio_postgres::{Client, NoTls, Row, types::Type};
 
 use crate::{
     config::{self, TlsMode},
+    network::Networks,
     secrets::{Secrets, Store},
     tls::PgTls,
 };
@@ -43,6 +44,7 @@ const REAP_EVERY: Duration = Duration::from_secs(5);
 
 pub struct Db {
     name: String,
+    networks: Arc<Networks>,
     pub cfg: config::Database,
     tls: Option<PgTls>,
     permits: Arc<Semaphore>,
@@ -112,7 +114,7 @@ pub struct Rows {
 }
 
 impl Db {
-    pub fn new(name: &str, cfg: config::Database) -> Result<Self, String> {
+    pub fn new(name: &str, cfg: config::Database, networks: Arc<Networks>) -> Result<Self, String> {
         let tls = match cfg.tls {
             TlsMode::Require => Some(PgTls::new(crate::tls::client_config(
                 cfg.ca_file.as_deref(),
@@ -122,6 +124,7 @@ impl Db {
         let permits = Arc::new(Semaphore::new(cfg.max_connections));
         Ok(Self {
             name: name.to_owned(),
+            networks,
             cfg,
             tls,
             permits,
@@ -431,7 +434,8 @@ impl Db {
         ips.sort_by_key(IpAddr::is_ipv6);
         ips.dedup();
         let mut errors = Vec::new();
-        for ip in ips {
+        let mut failed = Vec::new();
+        for ip in ips.iter().copied() {
             // The host name stays for TLS verification, the address is where to connect.
             let mut attempt = pg.clone();
             attempt.hostaddr(ip);
@@ -448,14 +452,23 @@ impl Db {
             };
             match result {
                 Ok(connected) => return Ok(connected),
-                Err(e) => errors.push(format!("{ip}: {}", pg_error(&e))),
+                Err(e) => {
+                    // Refused by the server (a wrong password) says nothing about the network.
+                    if e.as_db_error().is_none() {
+                        failed.push(ip);
+                    }
+                    errors.push(format!("{ip}: {}", pg_error(&e)));
+                }
             }
         }
         if errors.is_empty() {
-            Err(format!("{} resolves to no addresses", self.cfg.host))
-        } else {
-            Err(errors.join("; "))
+            return Err(format!("{} resolves to no addresses", self.cfg.host));
         }
+        let mut msg = errors.join("; ");
+        if let Some(hint) = self.networks.hint(&self.cfg.host, &failed) {
+            msg = format!("{msg}. {hint}");
+        }
+        Err(msg)
     }
 }
 

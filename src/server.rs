@@ -24,6 +24,7 @@ use crate::{
     db::Db,
     http_proxy::{self, Upstream},
     mcp,
+    network::Networks,
     peer::Peer,
     secrets::Store,
 };
@@ -37,11 +38,13 @@ pub struct AppState {
     pub confirm: Confirmer,
     pub http: BTreeMap<String, Upstream>,
     pub dbs: BTreeMap<String, Arc<Db>>,
+    pub networks: Arc<Networks>,
 }
 
 impl AppState {
     pub fn new(config: Config, audit: Arc<Audit>) -> Result<Self, String> {
         let secrets = Arc::new(Store::new(&config.secrets, audit.clone()));
+        let networks = Arc::new(Networks::new(config.networks));
         let http = config
             .http
             .into_iter()
@@ -56,7 +59,7 @@ impl AppState {
             .db
             .into_iter()
             .map(|(name, cfg)| {
-                Db::new(&name, cfg)
+                Db::new(&name, cfg, networks.clone())
                     .map(|d| (name.clone(), Arc::new(d)))
                     .map_err(|e| format!("db.{name}: {e}"))
             })
@@ -68,6 +71,7 @@ impl AppState {
             confirm: Confirmer::new(config.server.confirm_timeout),
             http,
             dbs,
+            networks,
         })
     }
 }
@@ -227,6 +231,18 @@ mod tests {
         attributes = { Title = "token" }
         [secrets.entries.pg]
         attributes = { Title = "pg" }
+
+        [[networks]]
+        name = "the test tunnel"
+        cidrs = ["127.0.0.2/32"]
+        hint = "ask the user to reconnect it"
+
+        [http.down]
+        base_url = "http://127.0.0.2:1"
+        auth = { type = "bearer", secret = "token" }
+        [[http.down.rules]]
+        methods = ["GET"]
+        paths = ["/**"]
 
         [http.api]
         base_url = "http://127.0.0.1:{port}/base"
@@ -410,6 +426,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn connection_errors_name_the_network_and_what_to_do() {
+        let app = app().await;
+        let (status, _, body) = send(&app, me(), Request::get("/http/down/x"), "").await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+        assert!(
+            body.contains(
+                "127.0.0.2 (127.0.0.2) is reached through the test tunnel: ask the user to \
+                 reconnect it"
+            ),
+            "{body}"
+        );
+    }
+
+    #[tokio::test]
     async fn redirects_point_back_through_the_proxy() {
         let app = app().await;
         let (status, headers, _) = send(&app, me(), Request::post("/http/api/queue"), "").await;
@@ -542,7 +572,11 @@ mod tests {
                 )
             })
             .collect();
-        let mut expected = vec![("http_api".to_owned(), false), ("http_ro".to_owned(), true)];
+        let mut expected = vec![
+            ("http_api".to_owned(), false),
+            ("http_down".to_owned(), false),
+            ("http_ro".to_owned(), true),
+        ];
         if pg().is_some() {
             expected.extend([
                 ("db_local_query".to_owned(), true),
