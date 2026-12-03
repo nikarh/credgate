@@ -31,6 +31,11 @@ pub fn client_config(ca_file: Option<&Path>) -> Result<ClientConfig, String> {
             return Err(format!("{}: no certificates", path.display()));
         }
     }
+    #[expect(
+        deprecated,
+        reason = "rustls deprecated its ring provider for lacking post-quantum key exchange; \
+                  moving to aws-lc-rs changes the static musl build"
+    )]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

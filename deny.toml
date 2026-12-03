@@ -46,7 +46,6 @@ workspace-default-features = "allow"
 external-default-features = "allow"
 allow-wildcard-paths = true
 skip = [
-    { crate = "base64@0.22.1", reason = "postgres-protocol is behind hyper-util" },
     { crate = "getrandom@0.2.17", reason = "ring 0.17 is behind rand 0.10" },
     { crate = "syn@2.0.119", reason = "tracing-attributes still uses syn 2, build-time only" },
 ]
