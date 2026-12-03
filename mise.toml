@@ -4,10 +4,17 @@ nfpm = "2.48.0"
 
 [tasks.build]
 description = "Build the static (musl) release binary"
-# ring compiles C and assembly for the target: musl-gcc (the musl package) if there is one,
-# otherwise the system gcc, which works for ring.
+# aws-lc-sys (rustls's crypto) compiles C for the target, which needs musl's headers: the system
+# gcc builds it against glibc's, and the binary then fails to link. musl-gcc (the musl package)
+# wraps gcc with musl's headers and libc.
 run = '''
-export CC_x86_64_unknown_linux_musl="${CC_x86_64_unknown_linux_musl:-$(command -v musl-gcc || command -v gcc)}"
+if [ -z "${CC_x86_64_unknown_linux_musl:-}" ]; then
+  if ! CC_x86_64_unknown_linux_musl="$(command -v musl-gcc)"; then
+    echo "musl-gcc not found: install the musl package, or set CC_x86_64_unknown_linux_musl" >&2
+    exit 1
+  fi
+  export CC_x86_64_unknown_linux_musl
+fi
 cargo build --locked --release --target x86_64-unknown-linux-musl
 '''
 

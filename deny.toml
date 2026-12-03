@@ -32,11 +32,6 @@ exceptions = [
     { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
 ]
 
-[[licenses.clarify]]
-name = "ring"
-expression = "MIT AND ISC AND OpenSSL"
-license-files = [{ path = "LICENSE", hash = 0xbd0eed23 }]
-
 [bans]
 multiple-versions = "deny"
 # Lint level for when a crate version requirement is `*`
@@ -46,7 +41,6 @@ workspace-default-features = "allow"
 external-default-features = "allow"
 allow-wildcard-paths = true
 skip = [
-    { crate = "getrandom@0.2.17", reason = "ring 0.17 is behind rand 0.10" },
     { crate = "syn@2.0.119", reason = "tracing-attributes still uses syn 2, build-time only" },
 ]
 

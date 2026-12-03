@@ -40,8 +40,9 @@ mise run package    # static release binary, then out/credgate-x86_64.pkg.tar.zs
 mise run install    # the same, then sudo pacman -U
 ```
 
-`mise run build` only builds the binary. ring needs a C compiler for the musl target:
-`musl-gcc` from the `musl` package if it is installed, the system gcc otherwise. CI builds
+`mise run build` only builds the binary. aws-lc-sys (the TLS crypto) compiles C for the musl
+target, which needs `musl-gcc` from the `musl` package (or a musl C compiler in
+`CC_x86_64_unknown_linux_musl`); the system gcc doesn't work for it. CI builds
 the same package (the `credgate-x86_64.pkg.tar.zst` artifact).
 
 ## Configure

@@ -10,7 +10,6 @@ use aes::Aes128;
 use cbc::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
 use futures_util::StreamExt;
 use num_bigint::BigUint;
-use ring::rand::{SecureRandom, SystemRandom};
 use sha2::Sha256;
 use zbus::{
     Connection, MatchRule, MessageStream,
@@ -383,9 +382,7 @@ impl Session {
         let prime =
             BigUint::parse_bytes(PRIME_HEX.as_bytes(), 16).ok_or(Error::Crypto("bad prime"))?;
         let mut private = Zeroizing::new([0u8; KEY_BYTES]);
-        SystemRandom::new()
-            .fill(private.as_mut())
-            .map_err(|_| Error::Crypto("no randomness"))?;
+        getrandom::fill(private.as_mut()).map_err(|_| Error::Crypto("no randomness"))?;
         let private = BigUint::from_bytes_be(private.as_ref());
         let public = BigUint::from(2u8).modpow(&private, &prime);
 
@@ -412,9 +409,7 @@ impl Session {
     /// A `Secret` struct (`(oayays)`) for this session.
     fn encrypt(&self, value: &[u8]) -> Result<WireSecret, Error> {
         let mut iv = [0u8; 16];
-        SystemRandom::new()
-            .fill(&mut iv)
-            .map_err(|_| Error::Crypto("no randomness"))?;
+        getrandom::fill(&mut iv).map_err(|_| Error::Crypto("no randomness"))?;
         let ciphertext = cbc::Encryptor::<Aes128>::new_from_slices(self.key.as_ref(), &iv)
             .map_err(|_| Error::Crypto("bad IV"))?
             .encrypt_padded_vec::<Pkcs7>(value);
