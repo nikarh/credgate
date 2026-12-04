@@ -55,16 +55,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # aws-lc-sys's C needs a musl C compiler (musl-gcc).
-      - name: Install build dependencies
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
         with:
-          install_args: nfpm
+          install_args: nfpm zig github:rust-cross/cargo-zigbuild
       # Static, so the dynamic loader (and LD_PRELOAD) play no part in the packaged binary.
-      - run: cargo build --locked --release --target x86_64-unknown-linux-musl
+      # zig compiles aws-lc-sys's C against its own musl (mise.toml).
+      - run: mise run build
       - run: scripts/package.sh target/x86_64-unknown-linux-musl/release/credgate out
         env:
           CREDGATE_DEV_BUILD: "1"

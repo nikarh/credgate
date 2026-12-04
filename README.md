@@ -40,9 +40,8 @@ mise run package    # static release binary, then out/credgate-x86_64.pkg.tar.zs
 mise run install    # the same, then sudo pacman -U
 ```
 
-`mise run build` only builds the binary. aws-lc-sys (the TLS crypto) compiles C for the musl
-target, which needs `musl-gcc` from the `musl` package (or a musl C compiler in
-`CC_x86_64_unknown_linux_musl`); the system gcc doesn't work for it. CI builds
+`mise run build` only builds the binary, with `cargo zigbuild`: zig (installed by mise) compiles
+the C of aws-lc-sys (the TLS crypto) against its own musl, so no system C toolchain is needed. CI builds
 the same package (the `credgate-x86_64.pkg.tar.zst` artifact).
 
 ## Configure

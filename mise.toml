@@ -1,22 +1,15 @@
 # Tools and tasks for building the package (Rust itself comes from rust-toolchain.toml).
 [tools]
 nfpm = "2.48.0"
+# The static (musl) build: zig is the C compiler and linker for aws-lc-sys (rustls's crypto), with musl's headers
+# and libc of its own, so nothing from the system's C toolchain is used.
+zig = "0.17.1"
+# Its release binary: `cargo:` would compile it wherever it is missing.
+"github:rust-cross/cargo-zigbuild" = "0.24.1"
 
 [tasks.build]
 description = "Build the static (musl) release binary"
-# aws-lc-sys (rustls's crypto) compiles C for the target, which needs musl's headers: the system
-# gcc builds it against glibc's, and the binary then fails to link. musl-gcc (the musl package)
-# wraps gcc with musl's headers and libc.
-run = '''
-if [ -z "${CC_x86_64_unknown_linux_musl:-}" ]; then
-  if ! CC_x86_64_unknown_linux_musl="$(command -v musl-gcc)"; then
-    echo "musl-gcc not found: install the musl package, or set CC_x86_64_unknown_linux_musl" >&2
-    exit 1
-  fi
-  export CC_x86_64_unknown_linux_musl
-fi
-cargo build --locked --release --target x86_64-unknown-linux-musl
-'''
+run = 'cargo zigbuild --locked --release --target x86_64-unknown-linux-musl'
 
 [tasks.package]
 description = "Build the Arch Linux package into out/"
