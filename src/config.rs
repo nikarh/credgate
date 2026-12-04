@@ -113,9 +113,8 @@ pub struct HttpUpstream {
     /// The most of a response body an MCP tool result shows.
     #[serde(default = "defaults::max_response_bytes")]
     pub max_response_bytes: usize,
-    /// PEM CA certificates to trust besides the bundled web roots, for an internal CA. Must
-    /// be root owned, like the config; the system bundle
-    /// (`/etc/ca-certificates/extracted/tls-ca-bundle.pem` on Arch) is.
+    /// PEM CA certificates to trust besides the system's bundle, for an internal CA that
+    /// isn't in it. Must be root owned, like the config.
     pub ca_file: Option<PathBuf>,
     /// Checked in order, the first match decides. A request no rule matches is denied.
     #[serde(default)]
@@ -225,7 +224,7 @@ pub struct Database {
     pub secret: String,
     #[serde(default)]
     pub tls: TlsMode,
-    /// PEM CA certificates to trust besides the bundled web roots, like the database bundle.
+    /// PEM CA certificates to trust besides the system's bundle, like the database bundle.
     /// Must be root owned, like the config.
     pub ca_file: Option<PathBuf>,
     #[serde(default = "defaults::connect_timeout", deserialize_with = "duration")]
@@ -351,6 +350,7 @@ pub fn load(path: &Path, require_root_owned: bool) -> Result<Config, Error> {
         ParseError::Invalid(msg) => Error::Invalid(format!("{}: {msg}", path.display())),
     })?;
     if require_root_owned {
+        check_root_owned(Path::new(crate::tls::SYSTEM_ROOTS))?;
         let ca_files = config
             .db
             .values()

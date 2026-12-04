@@ -28,8 +28,6 @@ allow = [
 
 exceptions = [
     { allow = ["Zlib"], crate = "foldhash" },
-    # The bundled TLS roots, data under a permissive license.
-    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
 ]
 
 [bans]

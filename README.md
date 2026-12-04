@@ -174,7 +174,7 @@ processes running as you (an agent with a shell) can do:
 | run a changed binary, or inject code with `LD_PRELOAD` | `/usr/bin/credgate` is root owned and static, so there is no dynamic loader to inject into |
 | start it from a changed unit (`systemctl --user edit`, `set-property`, a unit in `~/.config`) | it refuses to run unless it is the packaged `/usr/lib/systemd/user/credgate.service` without drop-ins, checked with systemd |
 | point it at their own host with a config of their own | the config (and CA files) must be root owned, not writable by anyone else |
-| make it trust their certificate (`SSL_CERT_FILE`, proxies) | TLS uses the bundled web roots and the config's CA file only, without proxies; the session bus is always `/run/user/<uid>/bus` |
+| make it trust their certificate (`SSL_CERT_FILE`, proxies) | TLS trusts the system's CA bundle, read from `/etc/ssl/certs/ca-certificates.crt` (root owned, checked), and the config's CA file only, never `SSL_CERT_FILE`/`SSL_CERT_DIR` or proxies; the session bus is always `/run/user/<uid>/bus` |
 | watch secrets cross the session bus (`dbus-monitor`) | the Secret Service session is encrypted |
 | call it as another user, or from a web page | the peer's uid is checked (`SO_PEERCRED`, or the kernel's TCP table for loopback TCP); requests with `Origin`, `Sec-Fetch-*` or a non-localhost `Host` are refused |
 

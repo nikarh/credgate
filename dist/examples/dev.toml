@@ -41,8 +41,6 @@ attributes = { Title = "credgate db dev" }
 [http.ci]
 description = "Example CI server"
 base_url = "https://ci.example.internal"
-# Its certificate is from the Example Root CA, which is in the (root owned) system bundle.
-ca_file = "/etc/ca-certificates/extracted/tls-ca-bundle.pem"
 auth = { type = "basic", secret = "ci", username = "ci-bot@example.com" }
 
 [[http.ci.rules]]

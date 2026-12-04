@@ -1,13 +1,13 @@
-//! TLS for the upstreams and databases: rustls with the bundled web roots (and a CA file
-//! from the config), never the system trust store or `SSL_CERT_FILE`, which the user's
-//! environment could point anywhere.
+//! TLS for the upstreams and databases: rustls with the system's CA bundle (and a CA file
+//! from the config), read from its fixed, root owned path. Never `SSL_CERT_FILE` or
+//! `SSL_CERT_DIR`, which the user's environment could point anywhere.
 
 use std::{
     future::Future,
     io,
     path::Path,
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, OnceLock},
     task::{Context, Poll},
 };
 
@@ -17,19 +17,38 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio_postgres::tls::{ChannelBinding, MakeTlsConnect, TlsConnect};
 use tokio_rustls::TlsConnector;
 
+/// The system's CA bundle (ca-certificates), which `trust anchor` adds to. The config's
+/// check makes sure it is root owned, like the config.
+pub const SYSTEM_ROOTS: &str = "/etc/ssl/certs/ca-certificates.crt";
+
+fn read_roots(path: &Path, roots: &mut RootCertStore) -> Result<(), String> {
+    let certs = CertificateDer::pem_file_iter(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let (added, _ignored) = roots.add_parsable_certificates(certs);
+    if added == 0 {
+        return Err(format!("{}: no certificates", path.display()));
+    }
+    Ok(())
+}
+
+/// The system bundle, read once for every upstream and database.
+fn system_roots() -> Result<Arc<RootCertStore>, String> {
+    static ROOTS: OnceLock<Result<Arc<RootCertStore>, String>> = OnceLock::new();
+    ROOTS
+        .get_or_init(|| {
+            let mut roots = RootCertStore::empty();
+            read_roots(Path::new(SYSTEM_ROOTS), &mut roots)?;
+            Ok(Arc::new(roots))
+        })
+        .clone()
+}
+
 pub fn client_config(ca_file: Option<&Path>) -> Result<ClientConfig, String> {
-    let mut roots = RootCertStore {
-        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-    };
+    let mut roots = system_roots()?;
     if let Some(path) = ca_file {
-        let certs = CertificateDer::pem_file_iter(path)
-            .map_err(|e| format!("{}: {e}", path.display()))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        let (added, _ignored) = roots.add_parsable_certificates(certs);
-        if added == 0 {
-            return Err(format!("{}: no certificates", path.display()));
-        }
+        read_roots(path, Arc::make_mut(&mut roots))?;
     }
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let config = ClientConfig::builder_with_provider(provider)
