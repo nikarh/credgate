@@ -3,8 +3,9 @@
 #
 #   scripts/package.sh <binary> <output dir>
 #
-# With CREDGATE_DEV_BUILD set, the package get a version that sorts by commit time:
-# 0.1.0.dev20261102101530.abc1234 (Arch versions can't have + or -).
+# With CREDGATE_DEV_BUILD set, the package gets the number of commits up to HEAD in its version, so that each build
+# is newer than the one before: 0.1.0.dev205.abc1234 (Arch versions can't have + or -). Counting the commits needs
+# the whole history, not a shallow clone.
 set -euo pipefail
 
 if [[ $# -ne 2 ]]; then
@@ -27,7 +28,11 @@ install -m 0755 "${binary}" "${stage}/credgate"
 
 version=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"(.*)".*/\1/')
 if [[ -n "${CREDGATE_DEV_BUILD:-}" ]]; then
-  version="${version}.dev$(date -u -d "@$(git log -1 --format=%ct HEAD)" +%Y%m%d%H%M%S).$(git rev-parse --short HEAD)"
+  if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+    echo "can't count the commits in a shallow clone (fetch-depth: 0)" >&2
+    exit 1
+  fi
+  version="${version}.dev$(git rev-list --count HEAD).$(git rev-parse --short HEAD)"
 fi
 echo "packaging credgate ${version}"
 CREDGATE_ARCH=amd64 CREDGATE_VERSION=${version} nfpm package --config dist/packaging/nfpm.yaml \
