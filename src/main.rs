@@ -59,7 +59,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if args.contains(["-V", "--version"]) {
-        let _ = writeln!(std::io::stdout(), "credgate {}", env!("CARGO_PKG_VERSION"));
+        let _ = writeln!(std::io::stdout(), "credgate {}", env!("CREDGATE_VERSION"));
         return ExitCode::SUCCESS;
     }
     let command = args
