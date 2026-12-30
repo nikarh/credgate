@@ -586,10 +586,7 @@ mod tests {
     #[test]
     fn readonly_example_writes_nothing() {
         let config = parse(READONLY).unwrap();
-        assert_eq!(
-            config.http.keys().collect::<Vec<_>>(),
-            ["ci", "forge"]
-        );
+        assert_eq!(config.http.keys().collect::<Vec<_>>(), ["ci", "forge"]);
         assert_eq!(
             config.db.keys().collect::<Vec<_>>(),
             ["dev", "prod", "stage"]
@@ -660,12 +657,7 @@ mod tests {
                 "/repos/example_team/shop-app/pulls/115/decline",
                 None,
             ),
-            (
-                "forge",
-                "POST",
-                "/repos/other/x/pulls",
-                None,
-            ),
+            ("forge", "POST", "/repos/other/x/pulls", None),
         ];
         for (upstream, method, path, expected) in cases {
             assert_eq!(
