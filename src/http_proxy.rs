@@ -367,8 +367,7 @@ pub async fn handle(
             let base = state
                 .http
                 .get(&name)
-                .map(|u| u.base().to_owned())
-                .unwrap_or_default();
+                .map_or_default(|u| u.base().to_owned());
             to_response(resp, &base, &prefix)
         }
         Err(e) => (e.status(), format!("credgate: {e}\n")).into_response(),

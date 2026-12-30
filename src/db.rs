@@ -312,8 +312,7 @@ impl Db {
         let mut ages: Vec<u64> = self
             .running
             .lock()
-            .map(|r| r.values().map(|t| t.elapsed().as_secs()).collect())
-            .unwrap_or_default();
+            .map_or_default(|r| r.values().map(|t| t.elapsed().as_secs()).collect());
         ages.sort_unstable();
         let ages: Vec<String> = ages.iter().map(|s| format!("{s}s")).collect();
         format!(

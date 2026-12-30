@@ -129,8 +129,7 @@ fn http_tools(state: &AppState) -> Vec<Value> {
             let query = rule
                 .query
                 .as_ref()
-                .map(|q| format!(" query {}", q.pattern))
-                .unwrap_or_default();
+                .map_or_default(|q| format!(" query {}", q.pattern));
             description.push_str(
                 &format!(
                     "\n- {} {}{query}: {:?}",
@@ -178,8 +177,7 @@ fn db_tools(state: &AppState) -> Vec<Value> {
         let about = cfg
             .description
             .as_ref()
-            .map(|d| format!("{d}\n\n"))
-            .unwrap_or_default();
+            .map_or_default(|d| format!("{d}\n\n"));
         let schema = match &cfg.schema {
             Some(s) => format!(
                 " Tables are looked up in schema {s} (then public) unless the schema argument names another."

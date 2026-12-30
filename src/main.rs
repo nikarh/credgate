@@ -143,9 +143,7 @@ async fn serve(config_path: PathBuf, hardened: Result<(), String>) -> Result<(),
     tracing::info!(
         "listening on {}{}; {} HTTP upstreams, {} databases",
         socket.display(),
-        tcp_addr
-            .map(|a| format!(" and http://{a}"))
-            .unwrap_or_default(),
+        tcp_addr.map_or_default(|a| format!(" and http://{a}")),
         state.http.len(),
         state.dbs.len()
     );

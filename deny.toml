@@ -20,7 +20,6 @@ confidence-threshold = 0.93
 allow = [
     "MIT",
     "Apache-2.0",
-    "Apache-2.0 WITH LLVM-exception",
     "BSD-3-Clause",
     "ISC",
     "Unicode-3.0",
@@ -38,9 +37,6 @@ highlight = "simplest-path"
 workspace-default-features = "allow"
 external-default-features = "allow"
 allow-wildcard-paths = true
-skip = [
-    { crate = "syn@2.0.119", reason = "tracing-attributes still uses syn 2, build-time only" },
-]
 
 [sources]
 unknown-registry = "deny"

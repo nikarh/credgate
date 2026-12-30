@@ -145,8 +145,7 @@ pub async fn fetch(
         let collection = path
             .as_str()
             .rsplit_once('/')
-            .map(|(c, _)| c.to_owned())
-            .unwrap_or_default();
+            .map_or_default(|(c, _)| c.to_owned());
         out.insert(
             name,
             Fetched {
