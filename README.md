@@ -33,7 +33,7 @@ see them.
 
 ## Install
 
-With [mise](https://mise.jdx.dev) (it brings nfpm; Rust comes from `rust-toolchain.toml`):
+With [mise](https://mise.jdx.dev) (it brings nfpm, zig and the rest; Rust comes from `rust-toolchain.toml`):
 
 ```sh
 mise run package    # static release binary, then out/credgate-x86_64.pkg.tar.zst
@@ -41,8 +41,20 @@ mise run install    # the same, then sudo pacman -U
 ```
 
 `mise run build` only builds the binary, with `cargo zigbuild`: zig (installed by mise) compiles
-the C of aws-lc-sys (the TLS crypto) against its own musl, so no system C toolchain is needed. CI builds
-the same package (the `credgate-x86_64.pkg.tar.zst` artifact).
+the C of aws-lc-sys (the TLS crypto) against its own musl, so no system C toolchain is needed. 
+
+[Releases](https://github.com/nikarh/credgate/releases) have the package and an archive of the static binary with
+the unit, the configs and the licenses. To verify a download:
+
+```sh
+base=https://github.com/nikarh/credgate/releases/latest/download
+curl -fsSLO $base/credgate-x86_64.pkg.tar.zst -O $base/SHA256SUMS -O $base/SHA256SUMS.asc
+curl -fsSL https://raw.githubusercontent.com/nikarh/credgate/main/docs/signing-key.asc | gpg --import
+gpg --verify SHA256SUMS.asc SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+The key's fingerprint is 1EAA484679076B8FA162724330DFFAE965997E1E ([docs/releasing.md](docs/releasing.md)).
 
 ## Configure
 
@@ -124,16 +136,9 @@ and any dialog for another program is suspicious. Then delete the old token file
 
 ## MCP clients
 
-```sh
-http://127.0.0.1:7341/mcp
-```
-
-(with `server.tcp = "127.0.0.1:7341"` in the config). Then allow the read-only tools in
-the client's settings and leave the others to ask, for example:
-
-```json
-{ "allow": ["db_stage_query", "http_forge"] }
-```
+Set `server.tcp = "127.0.0.1:7341"` in the config, and add `http://127.0.0.1:7341/mcp` to the client as a
+streamable HTTP server. Then let the client run the read-only tools (such as `db_stage_query`) without asking, and
+leave the others to ask.
 
 Scripts use the proxy over the unix socket, without any token:
 
