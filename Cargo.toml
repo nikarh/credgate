@@ -1,6 +1,6 @@
 [package]
 name = "credgate"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Credentials gateway for AI agents: proxies HTTP APIs and read-only database queries without handing out secrets"
 license = "MIT OR Apache-2.0"
