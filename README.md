@@ -158,8 +158,9 @@ Your own processes, and nothing else:
   users, and callers it can't identify, get 403. The socket is also mode 0600 in a 0700
   directory.
 - **No web pages.** A page can make the browser send requests to localhost, but those carry
-  `Origin` or `Sec-Fetch-*` headers, or a foreign `Host` after DNS rebinding. All of those
-  are refused.
+  `Origin`, the browser's `Sec-Fetch-Site` and its other `Sec-Fetch-*` headers (`Sec-Fetch-Mode`
+  alone is not a browser's: some HTTP clients send it), or a foreign `Host` after DNS
+  rebinding. All of those are refused.
 
 There is no per-program gate: an agent, a script or a compromised dependency running as you
 can all call it, just as they could read the token files before. Only the policy limits
@@ -181,7 +182,7 @@ processes running as you (an agent with a shell) can do:
 | point it at their own host with a config of their own | the config (and CA files) must be root owned, not writable by anyone else |
 | make it trust their certificate (`SSL_CERT_FILE`, proxies) | TLS trusts the system's CA bundle, read from `/etc/ssl/certs/ca-certificates.crt` (root owned, checked), and the config's CA file only, never `SSL_CERT_FILE`/`SSL_CERT_DIR` or proxies; the session bus is always `/run/user/<uid>/bus` |
 | watch secrets cross the session bus (`dbus-monitor`) | the Secret Service session is encrypted |
-| call it as another user, or from a web page | the peer's uid is checked (`SO_PEERCRED`, or the kernel's TCP table for loopback TCP); requests with `Origin`, `Sec-Fetch-*` or a non-localhost `Host` are refused |
+| call it as another user, or from a web page | the peer's uid is checked (`SO_PEERCRED`, or the kernel's TCP table for loopback TCP); requests with `Origin`, a `Sec-Fetch-*` header other than `Sec-Fetch-Mode`, or a non-localhost `Host` are refused |
 
 What it does not protect against:
 

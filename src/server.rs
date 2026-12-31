@@ -95,7 +95,8 @@ pub fn router(state: Arc<AppState>) -> Router {
 }
 
 /// Only the user's own processes, and never a browser: a web page can make the browser
-/// send requests to localhost, but not without `Origin` or `Sec-Fetch-*` headers, and a
+/// send requests to localhost, but not without `Origin` or the browser's other `Sec-Fetch-*`
+/// headers (`Sec-Fetch-Mode` alone is not a browser's: some HTTP clients send it), and a
 /// DNS rebinding page not without its own `Host`.
 async fn guard(State(state): State<Arc<AppState>>, req: Request, next: Next) -> Response {
     let peer = req
@@ -117,7 +118,10 @@ async fn guard(State(state): State<Arc<AppState>>, req: Request, next: Next) -> 
     }
     let headers = req.headers();
     if headers.contains_key(header::ORIGIN)
-        || headers.keys().any(|k| k.as_str().starts_with("sec-fetch-"))
+        || headers.keys().any(|k| {
+            let k = k.as_str();
+            k.starts_with("sec-fetch-") && k != "sec-fetch-mode"
+        })
     {
         return refuse(Some(peer), "browser requests are not allowed");
     }
@@ -532,6 +536,26 @@ mod tests {
             &app,
             me(),
             Request::get("/health").header("sec-fetch-site", "cross-site"),
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        // Sec-Fetch-Mode alone is not a browser's: some HTTP clients send it.
+        let (status, _, body) = send(
+            &app,
+            me(),
+            Request::get("/health").header("sec-fetch-mode", "cors"),
+            "",
+        )
+        .await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "ok\n"));
+        // A browser's other Sec-Fetch headers are still refused.
+        let (status, _, _) = send(
+            &app,
+            me(),
+            Request::get("/health")
+                .header("sec-fetch-mode", "cors")
+                .header("sec-fetch-dest", "empty"),
             "",
         )
         .await;
